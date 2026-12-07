@@ -44,11 +44,12 @@ func realMain() int {
 
 // options is the validated command-line configuration.
 type options struct {
-	listen       string
-	upstream     *url.URL
-	mode         proxy.Mode
-	maxBodyBytes int64
-	showVersion  bool
+	listen        string
+	upstream      *url.URL
+	mode          proxy.Mode
+	uninspectable proxy.Uninspectable
+	maxBodyBytes  int64
+	showVersion   bool
 }
 
 // parseOptions reads flags, falling back to PROMPTGATE_* environment
@@ -69,6 +70,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"base URL of the LLM API to forward to, required (env PROMPTGATE_UPSTREAM)")
 	mode := fs.String("mode", env("PROMPTGATE_MODE", string(proxy.ModeBlock)),
 		"what to do with a request that contains a secret: block, redact or monitor (env PROMPTGATE_MODE)")
+	uninspectable := fs.String("uninspectable", env("PROMPTGATE_UNINSPECTABLE", string(proxy.UninspectableReject)),
+		"what to do with a JSON body that cannot be inspected (malformed, or compressed other than gzip): reject or forward (env PROMPTGATE_UNINSPECTABLE)")
 	maxBody := fs.String("max-body-bytes", env("PROMPTGATE_MAX_BODY_BYTES", strconv.Itoa(proxy.DefaultMaxBodyBytes)),
 		"largest request body to accept, in bytes (env PROMPTGATE_MAX_BODY_BYTES)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
@@ -99,6 +102,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if opts.mode, err = proxy.ParseMode(*mode); err != nil {
 		return options{}, err
 	}
+	if opts.uninspectable, err = proxy.ParseUninspectable(*uninspectable); err != nil {
+		return options{}, err
+	}
 	opts.maxBodyBytes, err = strconv.ParseInt(*maxBody, 10, 64)
 	if err != nil || opts.maxBodyBytes <= 0 {
 		return options{}, fmt.Errorf("invalid max-body-bytes %q: want a positive integer", *maxBody)
@@ -118,10 +124,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	handler, err := proxy.New(proxy.Config{
-		Upstream:     opts.upstream,
-		Mode:         opts.mode,
-		MaxBodyBytes: opts.maxBodyBytes,
-		Logger:       logger,
+		Upstream:      opts.upstream,
+		Mode:          opts.mode,
+		Uninspectable: opts.uninspectable,
+		MaxBodyBytes:  opts.maxBodyBytes,
+		Logger:        logger,
 	})
 	if err != nil {
 		return err
@@ -137,7 +144,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode))
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "uninspectable", string(opts.uninspectable))
 
 	select {
 	case err := <-errc:

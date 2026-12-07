@@ -23,6 +23,9 @@ func TestParseOptionsDefaults(t *testing.T) {
 	if opts.mode != proxy.ModeBlock {
 		t.Errorf("mode = %q, want block by default", opts.mode)
 	}
+	if opts.uninspectable != proxy.UninspectableReject {
+		t.Errorf("uninspectable = %q, want reject (fail closed) by default", opts.uninspectable)
+	}
 	if opts.maxBodyBytes != proxy.DefaultMaxBodyBytes {
 		t.Errorf("maxBodyBytes = %d", opts.maxBodyBytes)
 	}
@@ -37,6 +40,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		"PROMPTGATE_MODE":           "redact",
 		"PROMPTGATE_LISTEN":         ":9000",
 		"PROMPTGATE_MAX_BODY_BYTES": "2048",
+		"PROMPTGATE_UNINSPECTABLE":  "forward",
 	})
 
 	opts, err := parseOptions(nil, environment, io.Discard)
@@ -44,7 +48,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opts.upstream.Host != "localhost:11434" || opts.mode != proxy.ModeRedact ||
-		opts.listen != ":9000" || opts.maxBodyBytes != 2048 {
+		opts.listen != ":9000" || opts.maxBodyBytes != 2048 || opts.uninspectable != proxy.UninspectableForward {
 		t.Errorf("environment not applied: %+v", opts)
 	}
 
@@ -62,6 +66,7 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"an upstream is required": {},
 		"invalid upstream URL":    {"-upstream", "api.example"},
 		"unknown mode":            {"-upstream", "https://api.example", "-mode", "shrug"},
+		"unknown policy":          {"-upstream", "https://api.example", "-uninspectable", "ignore"},
 		"invalid max-body-bytes":  {"-upstream", "https://api.example", "-max-body-bytes", "-1"},
 		"unexpected argument":     {"-upstream", "https://api.example", "serve"},
 	}
