@@ -144,11 +144,18 @@ Flags take precedence over environment variables.
 
 `GET /healthz` is answered by the gateway itself.
 
-Logs are JSON lines on stderr:
+Logs are JSON lines on stderr. A request that is blocked produces a finding
+line and an access line, both with the same `request_id`:
 
 ```json
 {"time":"…","level":"WARN","msg":"sensitive data in request","request_id":"6f1c0e5a9b2d4c7e8f0a1b2c3d4e5f60","action":"block","method":"POST","path":"/v1/chat/completions","detectors":["aws_access_key_id"],"findings":1}
+{"time":"…","level":"INFO","msg":"request","request_id":"6f1c0e5a9b2d4c7e8f0a1b2c3d4e5f60","method":"POST","path":"/v1/chat/completions","status":403,"bytes":214,"duration_ms":0.412}
 ```
+
+Every request gets one `request` line with its status, response size and
+duration. The query string is never logged, since some clients put API keys
+in it, and `GET /healthz` is logged at debug level so probes do not flood the
+log.
 
 ## Limitations
 
