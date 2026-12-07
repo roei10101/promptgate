@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/roei10101/promptgate/internal/detect"
 )
@@ -116,7 +117,11 @@ func New(cfg Config) (http.Handler, error) {
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	r, id := withRequestID(r)
+	rec := &statusRecorder{ResponseWriter: w}
+	w = rec
+	defer g.logAccess(r, rec, start)
 	w.Header().Set(RequestIDHeader, id)
 
 	if r.URL.Path == HealthPath {
