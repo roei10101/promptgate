@@ -110,6 +110,12 @@ replaced with a random 128-bit ID, because the value is written into logs.
 `block` is the default. `monitor` is useful for a trial run to see what would
 be caught before enforcing.
 
+Request bodies sent with `Content-Encoding: gzip` are decompressed and
+inspected like any other body, then forwarded uncompressed (without the
+`Content-Encoding` header). The size limit applies to the decompressed body,
+so a small "gzip bomb" is rejected with `413`, and a body that claims gzip
+but does not decompress is rejected with `400`.
+
 Requests without findings are forwarded byte for byte. In `redact` mode a
 request that is modified is re-encoded, so key order and whitespace may
 change; values other than the redacted strings (including large numbers) are
@@ -163,8 +169,8 @@ promptgate currently protects against *accidental* leaks by well-behaved
 clients. Known gaps, most of which are on the roadmap:
 
 - Only bodies with a JSON content type are inspected. Other bodies, malformed
-  JSON, and compressed request bodies (`Content-Encoding`) are forwarded
-  without inspection.
+  JSON, and bodies compressed with anything other than gzip (`deflate`, `br`,
+  `zstd`) are forwarded without inspection.
 - Only request bodies are scanned — not headers, URLs or responses.
 - JSON object keys are not scanned, only string values.
 - The gateway listens on plain HTTP and has no authentication of its own, so

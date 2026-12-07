@@ -14,7 +14,7 @@ revised as the design becomes clearer.
 - [x] Run golangci-lint in CI
 - [x] Request IDs: generate or propagate `X-Request-Id` and include it in logs and error responses
 - [x] Access log line per request (method, path, status, duration, bytes)
-- [ ] Inspect compressed request bodies (`Content-Encoding: gzip`)
+- [x] Inspect compressed request bodies (`Content-Encoding: gzip`)
 - [ ] Decide and document the policy for bodies that cannot be inspected (fail-open vs. fail-closed flag)
 
 ## Milestone 2 — Detection depth
