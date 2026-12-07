@@ -75,6 +75,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
   "error": {
     "type": "promptgate_blocked",
     "message": "request blocked: it contains aws_access_key_id",
+    "request_id": "6f1c0e5a9b2d4c7e8f0a1b2c3d4e5f60",
     "findings": [
       { "detector": "aws_access_key_id", "path": "messages[0].content" }
     ]
@@ -84,6 +85,19 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 
 The response names the detector and the JSON path so the caller can fix the
 prompt. The matched text is never echoed back and never written to the log.
+
+## Request IDs
+
+Every request gets an ID in the `X-Request-Id` header. The gateway forwards it
+to the upstream, returns it on the response, writes it into its log lines as
+`request_id`, and puts it in the body of its own error responses, so a
+blocked request reported by a user can be matched to the log line that
+explains it.
+
+If the client already sends an `X-Request-Id`, that ID is kept, so a call can
+be traced across services. A client ID must be 1–128 characters from
+`A–Z a–z 0–9 - _ . :` (UUIDs, ULIDs and tracing IDs all fit); anything else is
+replaced with a random 128-bit ID, because the value is written into logs.
 
 ## Modes
 
@@ -133,7 +147,7 @@ Flags take precedence over environment variables.
 Logs are JSON lines on stderr:
 
 ```json
-{"time":"…","level":"WARN","msg":"sensitive data in request","action":"block","method":"POST","path":"/v1/chat/completions","detectors":["aws_access_key_id"],"findings":1}
+{"time":"…","level":"WARN","msg":"sensitive data in request","request_id":"6f1c0e5a9b2d4c7e8f0a1b2c3d4e5f60","action":"block","method":"POST","path":"/v1/chat/completions","detectors":["aws_access_key_id"],"findings":1}
 ```
 
 ## Limitations
