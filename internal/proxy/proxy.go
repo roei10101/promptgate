@@ -115,6 +115,9 @@ func New(cfg Config) (http.Handler, error) {
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r, id := withRequestID(r)
+	w.Header().Set(RequestIDHeader, id)
+
 	if r.URL.Path == HealthPath {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
