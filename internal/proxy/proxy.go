@@ -153,6 +153,23 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		return true
 	}
 
+	// A compressed body would not parse as JSON and would be forwarded
+	// without inspection, so decompress it first. The upstream then
+	// receives the plain body: the Content-Encoding header is dropped.
+	if contentEncoding(r.Header) == "gzip" {
+		body, err = gunzip(body, g.cfg.MaxBodyBytes)
+		switch {
+		case errors.Is(err, errDecompressedTooLarge):
+			writeError(w, r, http.StatusRequestEntityTooLarge, "promptgate_body_too_large",
+				fmt.Sprintf("decompressed request body exceeds the %d byte limit", g.cfg.MaxBodyBytes), nil)
+			return true
+		case err != nil:
+			writeError(w, r, http.StatusBadRequest, "promptgate_bad_request", "request body is not valid gzip", nil)
+			return true
+		}
+		r.Header.Del("Content-Encoding")
+	}
+
 	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors)
 	if ok && len(violations) > 0 {
 		sortViolations(violations)
