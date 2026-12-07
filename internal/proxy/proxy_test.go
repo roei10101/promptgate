@@ -55,27 +55,46 @@ func (u *upstream) seen() []recorded {
 	return append([]recorded(nil), u.requests...)
 }
 
+// syncBuffer is a bytes.Buffer that is safe to write from the server's
+// goroutines while a test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // newGateway starts a gateway in front of up and returns its base URL and
 // a buffer holding its log output.
-func newGateway(t *testing.T, up *upstream, mode Mode, maxBody int64) (string, *bytes.Buffer) {
+func newGateway(t *testing.T, up *upstream, mode Mode, maxBody int64) (string, *syncBuffer) {
 	t.Helper()
 	target, err := url.Parse(up.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
+	logs := &syncBuffer{}
 	h, err := New(Config{
 		Upstream:     target,
 		Mode:         mode,
 		MaxBodyBytes: maxBody,
-		Logger:       slog.New(slog.NewJSONHandler(&logs, nil)),
+		Logger:       slog.New(slog.NewJSONHandler(logs, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return srv.URL, &logs
+	return srv.URL, logs
 }
 
 func post(t *testing.T, url, contentType, body string) (*http.Response, string) {
