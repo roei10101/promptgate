@@ -44,6 +44,31 @@ func ParseMode(s string) (Mode, error) {
 	}
 }
 
+// Uninspectable decides what happens to a JSON request whose body the
+// gateway cannot inspect: malformed JSON, or a compression it cannot undo.
+type Uninspectable string
+
+const (
+	// UninspectableReject refuses the request (fail closed). It is the
+	// default, because forwarding would let a client bypass the gateway
+	// simply by sending a body it cannot read.
+	UninspectableReject Uninspectable = "reject"
+	// UninspectableForward forwards the body unchanged and logs a warning
+	// (fail open), for upstreams that must keep working even then.
+	UninspectableForward Uninspectable = "forward"
+)
+
+// ParseUninspectable converts a command-line value into an Uninspectable
+// policy.
+func ParseUninspectable(s string) (Uninspectable, error) {
+	switch p := Uninspectable(strings.ToLower(strings.TrimSpace(s))); p {
+	case UninspectableReject, UninspectableForward:
+		return p, nil
+	default:
+		return "", fmt.Errorf("unknown policy %q for uninspectable bodies (want reject or forward)", s)
+	}
+}
+
 // DefaultMaxBodyBytes is the largest request body the gateway will buffer.
 const DefaultMaxBodyBytes = 10 << 20
 
@@ -59,6 +84,8 @@ type Config struct {
 	Upstream *url.URL
 	// Mode defaults to ModeBlock.
 	Mode Mode
+	// Uninspectable defaults to UninspectableReject.
+	Uninspectable Uninspectable
 	// Detectors defaults to detect.Secrets().
 	Detectors []detect.Detector
 	// MaxBodyBytes defaults to DefaultMaxBodyBytes.
@@ -84,6 +111,12 @@ func New(cfg Config) (http.Handler, error) {
 		cfg.Mode = ModeBlock
 	}
 	if _, err := ParseMode(string(cfg.Mode)); err != nil {
+		return nil, err
+	}
+	if cfg.Uninspectable == "" {
+		cfg.Uninspectable = UninspectableReject
+	}
+	if _, err := ParseUninspectable(string(cfg.Uninspectable)); err != nil {
 		return nil, err
 	}
 	if cfg.Detectors == nil {
@@ -153,10 +186,12 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		return true
 	}
 
-	// A compressed body would not parse as JSON and would be forwarded
-	// without inspection, so decompress it first. The upstream then
-	// receives the plain body: the Content-Encoding header is dropped.
-	if contentEncoding(r.Header) == "gzip" {
+	// A compressed body would not parse as JSON, so decompress it first.
+	// The upstream then receives the plain body: the Content-Encoding
+	// header is dropped.
+	switch enc := contentEncoding(r.Header); enc {
+	case "":
+	case "gzip":
 		body, err = gunzip(body, g.cfg.MaxBodyBytes)
 		switch {
 		case errors.Is(err, errDecompressedTooLarge):
@@ -168,10 +203,20 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 			return true
 		}
 		r.Header.Del("Content-Encoding")
+	default:
+		if g.uninspectable(w, r, http.StatusUnsupportedMediaType, "unsupported Content-Encoding "+strconv.Quote(enc)) {
+			return true
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		return false
 	}
 
 	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors)
-	if ok && len(violations) > 0 {
+	if !ok {
+		if g.uninspectable(w, r, http.StatusBadRequest, "body is not a single valid JSON document") {
+			return true
+		}
+	} else if len(violations) > 0 {
 		sortViolations(violations)
 		g.cfg.Logger.Warn("sensitive data in request", "request_id", RequestID(r.Context()),
 			"action", string(g.cfg.Mode), "method", r.Method, "path", r.URL.Path,
@@ -195,6 +240,20 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	r.ContentLength = int64(len(body))
 	r.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	return false
+}
+
+// uninspectable applies the configured policy to a body the gateway could
+// not inspect. It reports true when it has rejected the request.
+func (g *gateway) uninspectable(w http.ResponseWriter, r *http.Request, status int, reason string) (rejected bool) {
+	g.cfg.Logger.Warn("request body could not be inspected", "request_id", RequestID(r.Context()),
+		"policy", string(g.cfg.Uninspectable), "method", r.Method, "path", r.URL.Path, "reason", reason)
+	if g.cfg.Uninspectable == UninspectableForward {
+		w.Header().Set(ActionHeader, "uninspected")
+		return false
+	}
+	w.Header().Set(ActionHeader, "rejected")
+	writeError(w, r, status, "promptgate_uninspectable", "request rejected: "+reason, nil)
+	return true
 }
 
 // isJSON reports whether a Content-Type names a JSON media type.

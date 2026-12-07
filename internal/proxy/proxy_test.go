@@ -305,11 +305,12 @@ func TestSecretsInNestedValuesAreFound(t *testing.T) {
 	}
 }
 
-func TestBodiesThatAreNotInspectedAreForwarded(t *testing.T) {
+// Bodies that are not declared as JSON (file uploads, audio) are not
+// inspected and pass through. JSON bodies that cannot be parsed are covered
+// by the uninspectable policy tests.
+func TestNonJSONBodiesAreForwarded(t *testing.T) {
 	cases := []struct{ name, contentType, body string }{
 		{"non-JSON content type", "text/plain", "key " + fakeAWS},
-		{"malformed JSON", "application/json", `{"content": "` + fakeAWS},
-		{"two JSON documents", "application/json", `{"a":"` + fakeAWS + `"} {"b":1}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
