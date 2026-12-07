@@ -116,6 +116,22 @@ inspected like any other body, then forwarded uncompressed (without the
 so a small "gzip bomb" is rejected with `413`, and a body that claims gzip
 but does not decompress is rejected with `400`.
 
+### Bodies that cannot be inspected
+
+A request declared as JSON whose body cannot be read - not a single valid
+JSON document, or compressed with something other than gzip (`deflate`, `br`,
+`zstd`) - is handled by the `-uninspectable` policy:
+
+| Policy             | What happens                                                         | Response header                   |
+|--------------------|----------------------------------------------------------------------|-----------------------------------|
+| `reject` (default) | `400` (malformed JSON) or `415` (unsupported encoding); upstream not contacted | `X-Promptgate-Action: rejected` |
+| `forward`          | Forwarded unchanged, with a warning in the log                       | `X-Promptgate-Action: uninspected`|
+
+The default fails closed: otherwise a client could get a secret past the
+gateway simply by sending a body it cannot read. Use `forward` only if the
+upstream must keep working even then. Bodies that are not declared as JSON
+(file uploads, audio) are never inspected and always pass through.
+
 Requests without findings are forwarded byte for byte. In `redact` mode a
 request that is modified is re-encoded, so key order and whitespace may
 change; values other than the redacted strings (including large numbers) are
@@ -145,6 +161,7 @@ Flags take precedence over environment variables.
 | `-upstream`       | `PROMPTGATE_UPSTREAM`       | — (required)     | Base URL of the LLM API                  |
 | `-listen`         | `PROMPTGATE_LISTEN`         | `127.0.0.1:8080` | Address to listen on                     |
 | `-mode`           | `PROMPTGATE_MODE`           | `block`          | `block`, `redact` or `monitor`           |
+| `-uninspectable`  | `PROMPTGATE_UNINSPECTABLE`  | `reject`         | `reject` or `forward` a JSON body that cannot be inspected |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`) |
 | `-version`        |                             |                  | Print the version and exit               |
 
@@ -168,9 +185,11 @@ log.
 promptgate currently protects against *accidental* leaks by well-behaved
 clients. Known gaps, most of which are on the roadmap:
 
-- Only bodies with a JSON content type are inspected. Other bodies, malformed
-  JSON, and bodies compressed with anything other than gzip (`deflate`, `br`,
-  `zstd`) are forwarded without inspection.
+- Only bodies with a JSON content type are inspected. Bodies sent with another
+  content type pass through, so a client that labels a JSON body as
+  `text/plain` is not inspected (most LLM APIs reject such requests).
+- Compressed bodies are only decompressed for gzip; other encodings are
+  rejected by default (see `-uninspectable`).
 - Only request bodies are scanned — not headers, URLs or responses.
 - JSON object keys are not scanned, only string values.
 - The gateway listens on plain HTTP and has no authentication of its own, so
