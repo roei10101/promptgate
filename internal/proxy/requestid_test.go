@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -117,5 +118,52 @@ func TestValidRequestID(t *testing.T) {
 		if got := validRequestID(tc.id); got != tc.want {
 			t.Errorf("validRequestID(%q) = %v, want %v", tc.id, got, tc.want)
 		}
+	}
+}
+
+func TestErrorResponsesAndLogsCarryTheRequestID(t *testing.T) {
+	up := newUpstream(t)
+	gw, logs := newGateway(t, up, ModeBlock, 0)
+
+	resp, body := post(t, gw+"/v1/chat", "application/json", chatBody("key "+fakeAWS))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", resp.StatusCode)
+	}
+	id := resp.Header.Get(RequestIDHeader)
+
+	var got errorBody
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("error body is not JSON: %v\n%s", err, body)
+	}
+	if got.Error.RequestID != id {
+		t.Errorf("error body request_id = %q, want %q", got.Error.RequestID, id)
+	}
+	if !strings.Contains(logs.String(), `"request_id":"`+id+`"`) {
+		t.Errorf("log lines do not mention request ID %q:\n%s", id, logs.String())
+	}
+}
+
+func TestUpstreamErrorCarriesTheRequestID(t *testing.T) {
+	up := newUpstream(t)
+	gw, logs := newGateway(t, up, ModeBlock, 0)
+	up.Close() // make the upstream unreachable
+
+	req, _ := http.NewRequest(http.MethodGet, gw+"/v1/models", nil)
+	req.Header.Set(RequestIDHeader, "client-id-42")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	var got errorBody
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusBadGateway || got.Error.RequestID != "client-id-42" {
+		t.Errorf("got status %d, request_id %q; want 502 and client-id-42", resp.StatusCode, got.Error.RequestID)
+	}
+	if !strings.Contains(logs.String(), `"request_id":"client-id-42"`) {
+		t.Errorf("upstream error log does not carry the request ID:\n%s", logs.String())
 	}
 }

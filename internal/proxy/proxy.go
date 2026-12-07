@@ -107,8 +107,9 @@ func New(cfg Config) (http.Handler, error) {
 		// reach the client token by token.
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			cfg.Logger.Error("upstream request failed", "method", r.Method, "path", r.URL.Path, "error", err.Error())
-			writeError(w, http.StatusBadGateway, "promptgate_upstream_error", "the upstream API could not be reached", nil)
+			cfg.Logger.Error("upstream request failed", "request_id", RequestID(r.Context()),
+				"method", r.Method, "path", r.URL.Path, "error", err.Error())
+			writeError(w, r, http.StatusBadGateway, "promptgate_upstream_error", "the upstream API could not be reached", nil)
 		},
 	}
 	return g, nil
@@ -139,25 +140,25 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "promptgate_body_too_large",
+			writeError(w, r, http.StatusRequestEntityTooLarge, "promptgate_body_too_large",
 				fmt.Sprintf("request body exceeds the %d byte limit", g.cfg.MaxBodyBytes), nil)
 			return true
 		}
-		writeError(w, http.StatusBadRequest, "promptgate_bad_request", "could not read the request body", nil)
+		writeError(w, r, http.StatusBadRequest, "promptgate_bad_request", "could not read the request body", nil)
 		return true
 	}
 
 	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors)
 	if ok && len(violations) > 0 {
 		sortViolations(violations)
-		g.cfg.Logger.Warn("sensitive data in request",
+		g.cfg.Logger.Warn("sensitive data in request", "request_id", RequestID(r.Context()),
 			"action", string(g.cfg.Mode), "method", r.Method, "path", r.URL.Path,
 			"detectors", detectorNames(violations), "findings", len(violations))
 
 		switch g.cfg.Mode {
 		case ModeBlock:
 			w.Header().Set(ActionHeader, "blocked")
-			writeError(w, http.StatusForbidden, "promptgate_blocked",
+			writeError(w, r, http.StatusForbidden, "promptgate_blocked",
 				"request blocked: it contains "+strings.Join(detectorNames(violations), ", "), violations)
 			return true
 		case ModeRedact:
@@ -213,15 +214,19 @@ type errorBody struct {
 }
 
 type errorDetail struct {
-	Type     string      `json:"type"`
-	Message  string      `json:"message"`
-	Findings []Violation `json:"findings,omitempty"`
+	Type      string      `json:"type"`
+	Message   string      `json:"message"`
+	RequestID string      `json:"request_id,omitempty"`
+	Findings  []Violation `json:"findings,omitempty"`
 }
 
 // writeError writes an error in the {"error": {...}} envelope that LLM API
-// clients already know how to surface.
-func writeError(w http.ResponseWriter, status int, kind, message string, findings []Violation) {
+// clients already know how to surface. The request ID is included so a user
+// who reports an error can be matched to the gateway's log lines.
+func writeError(w http.ResponseWriter, r *http.Request, status int, kind, message string, findings []Violation) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(errorBody{Error: errorDetail{Type: kind, Message: message, Findings: findings}})
+	_ = json.NewEncoder(w).Encode(errorBody{Error: errorDetail{
+		Type: kind, Message: message, RequestID: RequestID(r.Context()), Findings: findings,
+	}})
 }
