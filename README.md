@@ -145,6 +145,7 @@ preserved exactly.
 | `github_token`      | GitHub classic (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`) and fine-grained (`github_pat_`) tokens |
 | `slack_token`       | Slack tokens (`xoxb-`, `xoxp-`, …)                              |
 | `llm_api_key`       | Provider API keys in the `sk-…` family                          |
+| `google_api_key`    | Google API keys (`AIza…`), used by Maps, Gemini, Firebase       |
 | `jwt`               | JSON Web Tokens                                                 |
 | `private_key`       | PEM private keys, including truncated ones                      |
 

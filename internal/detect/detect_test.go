@@ -15,6 +15,7 @@ var (
 	fakeSlack   = "xoxb-" + strings.Repeat("12345-", 3) + "abcdef"
 	fakeLLMKey  = "sk-" + "proj-" + strings.Repeat("x9", 16)
 	fakeJWT     = "eyJ" + strings.Repeat("a", 12) + ".eyJ" + strings.Repeat("b", 12) + "." + strings.Repeat("c", 12)
+	fakeGoogle  = "AIza" + strings.Repeat("Sy9_", 8) + "a-B"
 	fakePEM     = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA " + "PRIVATE KEY-----"
 )
 
@@ -29,6 +30,7 @@ func TestSecretsDetectEachFormat(t *testing.T) {
 		{"slack bot token", fakeSlack, "slack_token"},
 		{"llm api key", fakeLLMKey, "llm_api_key"},
 		{"jwt", fakeJWT, "jwt"},
+		{"google api key", fakeGoogle, "google_api_key"},
 		{"pem private key", fakePEM, "private_key"},
 		{"pem key without a type", "-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----", "private_key"},
 	}
@@ -60,6 +62,7 @@ func TestSecretsIgnoreOrdinaryText(t *testing.T) {
 		"commit 5b313676b187cb2ece76cc5ba1b6f318f8d18fb5 broke the build",
 		"eyJhbGciOiJub25lIn0 is only a JWT header, not a token",
 		"XAKIA" + strings.Repeat("Q", 16), // prefix is not at a word boundary
+		"AIza" + strings.Repeat("x", 20),  // too short to be a Google API key
 	}
 	for _, text := range benign {
 		if got := Scan(text, Secrets()); len(got) != 0 {

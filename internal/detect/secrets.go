@@ -40,6 +40,9 @@ func Secrets() []Detector {
 		regexDetector{"slack_token", regexp.MustCompile(`\bxox[abeprs]-[A-Za-z0-9-]{10,}`)},
 		// API keys in the "sk-" family used by several LLM providers.
 		regexDetector{"llm_api_key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
+		// Google API keys (Maps, Gemini, Firebase and other Google Cloud
+		// APIs): "AIza" followed by 35 URL-safe base64 characters.
+		regexDetector{"google_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
 		// JSON Web Tokens: three base64url segments, the first two of which
 		// are JSON objects and therefore start with "eyJ".
 		regexDetector{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)},
