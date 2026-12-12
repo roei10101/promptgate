@@ -19,7 +19,7 @@ revised as the design becomes clearer.
 
 ## Milestone 2 — Detection depth
 
-- [ ] More credential detectors (Google API keys, Stripe keys, npm/PyPI tokens, database URLs with passwords)
+- [x] More credential detectors (Google API keys, Stripe keys, npm/PyPI tokens, database URLs with passwords)
 - [ ] PII detectors: e-mail addresses, phone numbers, payment card numbers with Luhn check
 - [ ] Per-detector actions (e.g. block private keys, redact e-mail addresses)
 - [ ] Allow-list for known-safe values (test keys, documentation examples)
