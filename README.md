@@ -222,6 +222,7 @@ clients. Known gaps, most of which are on the roadmap:
 make lint    # gofmt, go vet and golangci-lint (v2, see .golangci.yml)
 make test    # go test -race -cover ./...
 make build   # bin/promptgate
+make web     # the in-browser playground, in web/dist
 ```
 
 Layout:
@@ -230,7 +231,14 @@ Layout:
 cmd/promptgate     command-line entry point, flags, graceful shutdown
 internal/detect    Detector interface, built-in secret detectors, redaction
 internal/proxy     the gateway handler: JSON inspection + reverse proxy
+web/playground     the detectors compiled to WebAssembly, with a static page
 ```
+
+The playground runs the same `internal/detect` code in the browser, so what
+it highlights is exactly what the gateway would act on. Serve `web/dist`
+after `make web` (for example `python3 -m http.server -d web/dist`) to try it
+locally. `vercel.json` deploys it as a static site with a strict
+Content-Security-Policy; nothing typed into the page is sent anywhere.
 
 Test fixtures build fake credentials at run time, so the repository never
 contains a credential-shaped string.
