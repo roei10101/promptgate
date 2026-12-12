@@ -157,6 +157,19 @@ Every pattern targets a format with a vendor-specific prefix or structure, so
 false positives stay low enough to block on. There is deliberately no generic
 "high-entropy string" rule.
 
+### Personal data (opt-in)
+
+With `-pii true` the gateway also looks for personal data. These detectors are
+off by default, because an e-mail address or a phone number is often a
+legitimate part of a prompt; in `block` mode they would stop real traffic, so
+`-mode redact` is usually the better fit when they are on.
+
+| Detector        | Matches                                                                 |
+|-----------------|-------------------------------------------------------------------------|
+| `card_number`   | Payment card numbers (13–19 digits, optionally grouped) that pass the Luhn check and start like a Visa, Mastercard, Amex, Discover, JCB, UnionPay or Diners card |
+| `email_address` | E-mail addresses with a real domain (not `@mentions`, decorators or `user@localhost`) |
+| `phone_number`  | Phone numbers in international format (`+972 54 123 4567`, `+1-415-555-0132`); local formats are not matched |
+
 ## Configuration
 
 Flags take precedence over environment variables.
@@ -167,6 +180,7 @@ Flags take precedence over environment variables.
 | `-listen`         | `PROMPTGATE_LISTEN`         | `127.0.0.1:8080` | Address to listen on                     |
 | `-mode`           | `PROMPTGATE_MODE`           | `block`          | `block`, `redact` or `monitor`           |
 | `-uninspectable`  | `PROMPTGATE_UNINSPECTABLE`  | `reject`         | `reject` or `forward` a JSON body that cannot be inspected |
+| `-pii`            | `PROMPTGATE_PII`            | `false`          | Also detect personal data (see above)    |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`) |
 | `-version`        |                             |                  | Print the version and exit               |
 
