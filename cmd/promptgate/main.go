@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/proxy"
 )
 
@@ -48,12 +49,23 @@ type options struct {
 	upstream      *url.URL
 	mode          proxy.Mode
 	uninspectable proxy.Uninspectable
+	pii           bool
 	maxBodyBytes  int64
 	showVersion   bool
 }
 
 // parseOptions reads flags, falling back to PROMPTGATE_* environment
 // variables and then to the built-in defaults.
+// detectors returns the detector set for the options: the credential
+// detectors always, plus the personal-data detectors when -pii is set.
+func detectors(opts options) []detect.Detector {
+	ds := detect.Secrets()
+	if opts.pii {
+		ds = append(ds, detect.PII()...)
+	}
+	return ds
+}
+
 func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (options, error) {
 	env := func(key, fallback string) string {
 		if v := getenv(key); v != "" {
@@ -74,6 +86,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"what to do with a JSON body that cannot be inspected (malformed, or compressed other than gzip): reject or forward (env PROMPTGATE_UNINSPECTABLE)")
 	maxBody := fs.String("max-body-bytes", env("PROMPTGATE_MAX_BODY_BYTES", strconv.Itoa(proxy.DefaultMaxBodyBytes)),
 		"largest request body to accept, in bytes (env PROMPTGATE_MAX_BODY_BYTES)")
+	pii := fs.String("pii", env("PROMPTGATE_PII", "false"),
+		"also detect personal data (card numbers, e-mail addresses, international phone numbers): true or false (env PROMPTGATE_PII)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -105,6 +119,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if opts.uninspectable, err = proxy.ParseUninspectable(*uninspectable); err != nil {
 		return options{}, err
 	}
+	if opts.pii, err = strconv.ParseBool(*pii); err != nil {
+		return options{}, fmt.Errorf("invalid pii %q: want true or false", *pii)
+	}
 	opts.maxBodyBytes, err = strconv.ParseInt(*maxBody, 10, 64)
 	if err != nil || opts.maxBodyBytes <= 0 {
 		return options{}, fmt.Errorf("invalid max-body-bytes %q: want a positive integer", *maxBody)
@@ -127,6 +144,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		Upstream:      opts.upstream,
 		Mode:          opts.mode,
 		Uninspectable: opts.uninspectable,
+		Detectors:     detectors(opts),
 		MaxBodyBytes:  opts.maxBodyBytes,
 		Logger:        logger,
 	})
@@ -144,7 +162,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "uninspectable", string(opts.uninspectable))
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "uninspectable", string(opts.uninspectable), "pii", opts.pii)
 
 	select {
 	case err := <-errc:

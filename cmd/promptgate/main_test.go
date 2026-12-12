@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/proxy"
 )
 
@@ -26,6 +27,9 @@ func TestParseOptionsDefaults(t *testing.T) {
 	if opts.uninspectable != proxy.UninspectableReject {
 		t.Errorf("uninspectable = %q, want reject (fail closed) by default", opts.uninspectable)
 	}
+	if opts.pii {
+		t.Error("pii = true, want personal-data detection off by default")
+	}
 	if opts.maxBodyBytes != proxy.DefaultMaxBodyBytes {
 		t.Errorf("maxBodyBytes = %d", opts.maxBodyBytes)
 	}
@@ -41,6 +45,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		"PROMPTGATE_LISTEN":         ":9000",
 		"PROMPTGATE_MAX_BODY_BYTES": "2048",
 		"PROMPTGATE_UNINSPECTABLE":  "forward",
+		"PROMPTGATE_PII":            "true",
 	})
 
 	opts, err := parseOptions(nil, environment, io.Discard)
@@ -48,7 +53,8 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opts.upstream.Host != "localhost:11434" || opts.mode != proxy.ModeRedact ||
-		opts.listen != ":9000" || opts.maxBodyBytes != 2048 || opts.uninspectable != proxy.UninspectableForward {
+		opts.listen != ":9000" || opts.maxBodyBytes != 2048 || opts.uninspectable != proxy.UninspectableForward ||
+		!opts.pii {
 		t.Errorf("environment not applied: %+v", opts)
 	}
 
@@ -67,6 +73,7 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"invalid upstream URL":    {"-upstream", "api.example"},
 		"unknown mode":            {"-upstream", "https://api.example", "-mode", "shrug"},
 		"unknown policy":          {"-upstream", "https://api.example", "-uninspectable", "ignore"},
+		"invalid pii":             {"-upstream", "https://api.example", "-pii", "sometimes"},
 		"invalid max-body-bytes":  {"-upstream", "https://api.example", "-max-body-bytes", "-1"},
 		"unexpected argument":     {"-upstream", "https://api.example", "serve"},
 	}
@@ -85,5 +92,31 @@ func TestVersionDoesNotNeedAnUpstream(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "promptgate "+version) {
 		t.Errorf("output = %q", out.String())
+	}
+}
+
+func TestDetectorsIncludePIIOnlyWhenEnabled(t *testing.T) {
+	has := func(ds []detect.Detector, name string) bool {
+		for _, d := range ds {
+			if d.Name() == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	off := detectors(options{})
+	on := detectors(options{pii: true})
+
+	if !has(off, "aws_access_key_id") || !has(on, "aws_access_key_id") {
+		t.Error("credential detectors must always be enabled")
+	}
+	if has(off, "email_address") {
+		t.Error("personal-data detectors enabled without -pii")
+	}
+	for _, name := range []string{"card_number", "email_address", "phone_number"} {
+		if !has(on, name) {
+			t.Errorf("-pii does not enable %s", name)
+		}
 	}
 }
