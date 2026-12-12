@@ -253,6 +253,9 @@ runs the tests and then [GoReleaser](.goreleaser.yaml), which publishes the
 archives, `checksums.txt` and a changelog. `goreleaser release --snapshot --clean`
 builds the same archives locally without publishing.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and commit style, and
+[CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for how to report a vulnerability privately.
