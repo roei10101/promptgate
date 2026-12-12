@@ -1,6 +1,8 @@
 # promptgate
 
 [![CI](https://github.com/roei10101/promptgate/actions/workflows/ci.yml/badge.svg)](https://github.com/roei10101/promptgate/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/roei10101/promptgate)](https://github.com/roei10101/promptgate/releases/latest)
+[![Go](https://img.shields.io/badge/go-1.24+-00ADD8?logo=go)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A small security gateway for LLM APIs. promptgate is a reverse proxy that sits
