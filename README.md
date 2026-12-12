@@ -149,6 +149,7 @@ preserved exactly.
 | `stripe_key`        | Stripe secret and restricted keys (`sk_live_…`, `rk_test_…`); not publishable `pk_` keys |
 | `npm_token`         | npm access tokens (`npm_…`)                                     |
 | `pypi_token`        | PyPI API tokens (`pypi-AgEIcHlwaS5vcmc…`)                       |
+| `database_password` | The password in database / broker URLs (`postgres://user:…@host`, `mysql://`, `mongodb+srv://`, `redis://`, `amqp://`, JDBC and SQLAlchemy forms). Only the password is redacted; template variables (`${DB_PASSWORD}`) and stock examples (`:password@`) are ignored |
 | `jwt`               | JSON Web Tokens                                                 |
 | `private_key`       | PEM private keys, including truncated ones                      |
 

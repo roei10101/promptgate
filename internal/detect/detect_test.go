@@ -135,3 +135,57 @@ func TestRedactWithoutFindingsReturnsInput(t *testing.T) {
 		t.Errorf("Redact = %q, want %q", got, "hello")
 	}
 }
+
+func TestDatabaseURLPasswordIsDetected(t *testing.T) {
+	password := "Tr0ub4dor" + "-and-3"
+	urls := []string{
+		"postgres://app:" + password + "@db.internal:5432/orders",
+		"postgresql+psycopg2://app:" + password + "@localhost/orders",
+		"jdbc:postgresql://app:" + password + "@db.internal/orders",
+		"mysql://root:" + password + "@127.0.0.1:3306",
+		"mongodb+srv://svc:" + password + "@cluster0.example.net/test",
+		"rediss://:" + password + "@cache.internal:6380/0",
+		"amqp://guest:" + password + "@rabbit:5672/",
+		"MSSQL://sa:" + password + "@sql.internal",
+	}
+	for _, u := range urls {
+		text := "my connection string is " + u + " - why does it time out?"
+		got := Scan(text, Secrets())
+		if len(got) != 1 || got[0].Detector != "database_password" {
+			t.Errorf("%s: findings = %+v, want one database_password", u, got)
+			continue
+		}
+		if matched := text[got[0].Start:got[0].End]; matched != password {
+			t.Errorf("%s: matched %q, want only the password %q", u, matched, password)
+		}
+	}
+}
+
+func TestDatabaseURLRedactionKeepsTheRestOfTheURL(t *testing.T) {
+	text := "postgres://app:" + "hunter2-real" + "@db.internal:5432/orders"
+
+	got := Redact(text, Scan(text, Secrets()))
+
+	if want := "postgres://app:[REDACTED:database_password]@db.internal:5432/orders"; got != want {
+		t.Errorf("Redact = %q, want %q", got, want)
+	}
+}
+
+func TestDatabaseURLWithoutARealPasswordIsIgnored(t *testing.T) {
+	benign := []string{
+		"postgres://app@db.internal/orders",                 // no password
+		"postgres://db.internal:5432/orders",                // port, not a password
+		"postgres://app:${DB_PASSWORD}@db.internal/orders",  // template variable
+		"postgres://app:$PGPASSWORD@db.internal/orders",     // shell variable
+		"mysql://root:<password>@localhost",                 // documentation placeholder
+		"mysql://root:{{ db_password }}@localhost",          // Jinja template
+		"redis://:********@cache:6379",                      // already masked
+		"postgresql://user:password@localhost:5432/mydb",    // stock example
+		"https://user:" + "hunter2-real" + "@example.com/x", // not a database URL
+	}
+	for _, text := range benign {
+		if got := Scan(text, Secrets()); len(got) != 0 {
+			t.Errorf("Scan(%q) = %+v, want no findings", text, got)
+		}
+	}
+}

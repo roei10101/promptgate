@@ -1,6 +1,9 @@
 package detect
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // regexDetector reports every match of a regular expression.
 type regexDetector struct {
@@ -20,6 +23,55 @@ func (d regexDetector) Scan(s string) []Finding {
 		out = append(out, Finding{Detector: d.name, Start: loc[0], End: loc[1]})
 	}
 	return out
+}
+
+// submatchDetector reports one capture group of every match, so a finding
+// can cover just the sensitive part of a larger pattern (for example the
+// password inside a connection URL). Matches for which skip returns true are
+// ignored.
+type submatchDetector struct {
+	name  string
+	re    *regexp.Regexp
+	group int
+	skip  func(match string) bool
+}
+
+func (d submatchDetector) Name() string { return d.name }
+
+func (d submatchDetector) Scan(s string) []Finding {
+	var out []Finding
+	for _, m := range d.re.FindAllStringSubmatchIndex(s, -1) {
+		start, end := m[2*d.group], m[2*d.group+1]
+		if start < 0 || (d.skip != nil && d.skip(s[start:end])) {
+			continue
+		}
+		out = append(out, Finding{Detector: d.name, Start: start, End: end})
+	}
+	return out
+}
+
+// databaseURL matches the password in user:password@host connection URLs for
+// common databases and message brokers, including SQLAlchemy-style
+// "scheme+driver" and JDBC ("jdbc:postgresql://") forms.
+var databaseURL = regexp.MustCompile(
+	`(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|cockroachdb)` +
+		`(?:\+[a-z0-9]+)?://[^\s:/@]*:([^\s/@]+)@`)
+
+// isPlaceholderPassword reports values that are clearly not real passwords:
+// template variables and the stock examples found in documentation. Real
+// allow-listing is a separate, configurable feature.
+func isPlaceholderPassword(p string) bool {
+	switch {
+	case strings.HasPrefix(p, "$"), strings.HasPrefix(p, "<"), strings.HasPrefix(p, "{{"), strings.HasPrefix(p, "%("):
+		return true
+	case strings.Trim(p, "*") == "":
+		return true
+	}
+	switch strings.ToLower(p) {
+	case "password", "pass", "passwd", "secret", "changeme":
+		return true
+	}
+	return false
 }
 
 // Secrets returns the built-in credential detectors.
@@ -52,6 +104,9 @@ func Secrets() []Detector {
 		// PyPI API tokens are macaroons whose first bytes always encode the
 		// location "pypi.org", which gives them a fixed base64 prefix.
 		regexDetector{"pypi_token", regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`)},
+		// Passwords in database and broker connection URLs. Only the password
+		// is reported, so redaction keeps the rest of the URL readable.
+		submatchDetector{"database_password", databaseURL, 1, isPlaceholderPassword},
 		// JSON Web Tokens: three base64url segments, the first two of which
 		// are JSON objects and therefore start with "eyJ".
 		regexDetector{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)},
