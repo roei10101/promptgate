@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Detectors for Google API keys, Stripe secret and restricted keys, npm and
+  PyPI tokens, and passwords embedded in database connection URLs.
+- Opt-in personal-data detection (`-pii`): e-mail addresses, international
+  phone numbers and payment card numbers validated with the Luhn check.
+- In-browser playground: the detectors compiled to WebAssembly, deployed as a
+  static site at <https://promptgate-playground.vercel.app>.
+
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- `X-Request-Id` is generated or propagated and included in logs and error
+  responses.
+- One structured access-log line per request (method, path, status,
+  duration, bytes).
+- `-uninspectable` flag to choose between rejecting and forwarding bodies
+  that cannot be inspected.
+
+### Changed
+
+- **Breaking:** JSON bodies that cannot be inspected are now rejected by
+  default instead of being forwarded unchecked.
+
+### Fixed
+
+- Request bodies sent with `Content-Encoding: gzip` are decompressed and
+  inspected instead of passing through.
+
+## [0.1.0] - 2026-11-26
+
+### Added
+
+- Reverse proxy that inspects every string in JSON request bodies before
+  forwarding them to the upstream LLM API.
+- `block`, `redact` and `monitor` modes.
+- Built-in detectors for AWS, GitHub, Slack and LLM provider API keys, JWTs
+  and PEM private keys.
+- Health endpoint, structured logs and graceful shutdown.
+- Release binaries built with GoReleaser.
+
+[Unreleased]: https://github.com/roei10101/promptgate/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/roei10101/promptgate/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/roei10101/promptgate/releases/tag/v0.1.0
