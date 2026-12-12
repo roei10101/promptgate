@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>promptgate playground</title>
+  <meta name="description" content="Try promptgate's credential detectors in your browser. Nothing you type leaves this page.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>promptgate <span>playground</span></h1>
+    <p>
+      Paste a prompt and see what the gateway would do with it before it reaches an LLM API.
+      The detectors are promptgate's own Go code compiled to WebAssembly:
+      <strong>everything runs in this tab, and nothing you type is sent anywhere.</strong>
+    </p>
+    <nav>
+      <a href="https://github.com/roei10101/promptgate">Source on GitHub</a>
+      <a href="https://github.com/roei10101/promptgate#quick-start">Run the real gateway</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="input">
+      <div class="toolbar">
+        <label for="prompt">Prompt</label>
+        <div class="samples" id="samples" aria-label="Load an example"></div>
+      </div>
+      <textarea id="prompt" spellcheck="false" rows="10" placeholder="Paste a stack trace, a config file or any prompt..."></textarea>
+      <div class="options">
+        <fieldset>
+          <legend>Mode</legend>
+          <label><input type="radio" name="mode" value="block" checked> block</label>
+          <label><input type="radio" name="mode" value="redact"> redact</label>
+          <label><input type="radio" name="mode" value="monitor"> monitor</label>
+        </fieldset>
+        <label class="toggle"><input type="checkbox" id="pii"> also detect personal data (<code>-pii</code>)</label>
+      </div>
+    </section>
+
+    <section class="output" aria-live="polite">
+      <div class="verdict" id="verdict">Loading the detectors...</div>
+      <h2>Findings</h2>
+      <pre id="highlighted" class="highlighted"></pre>
+      <h2 id="response-title">Gateway response</h2>
+      <pre id="response" class="response"></pre>
+    </section>
+  </main>
+
+  <footer>
+    MIT licensed. The playground shows detection and redaction only; the gateway itself also
+    handles streaming, gzip bodies, size limits and audit logging.
+  </footer>
+
+  <script src="wasm_exec.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
