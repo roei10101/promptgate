@@ -16,6 +16,9 @@ credentials** — before they leave your network.
                    └─ structured audit log (never the secret itself)
 ```
 
+**Try it in your browser:** [promptgate-playground.vercel.app](https://promptgate-playground.vercel.app)
+runs the same detectors compiled to WebAssembly. Nothing you type leaves the page.
+
 ## Why
 
 Prompts are an easy place to leak secrets: a stack trace with a token in it, a
