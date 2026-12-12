@@ -146,6 +146,7 @@ preserved exactly.
 | `slack_token`       | Slack tokens (`xoxb-`, `xoxp-`, …)                              |
 | `llm_api_key`       | Provider API keys in the `sk-…` family                          |
 | `google_api_key`    | Google API keys (`AIza…`), used by Maps, Gemini, Firebase       |
+| `stripe_key`        | Stripe secret and restricted keys (`sk_live_…`, `rk_test_…`); not publishable `pk_` keys |
 | `jwt`               | JSON Web Tokens                                                 |
 | `private_key`       | PEM private keys, including truncated ones                      |
 
