@@ -147,6 +147,8 @@ preserved exactly.
 | `llm_api_key`       | Provider API keys in the `sk-…` family                          |
 | `google_api_key`    | Google API keys (`AIza…`), used by Maps, Gemini, Firebase       |
 | `stripe_key`        | Stripe secret and restricted keys (`sk_live_…`, `rk_test_…`); not publishable `pk_` keys |
+| `npm_token`         | npm access tokens (`npm_…`)                                     |
+| `pypi_token`        | PyPI API tokens (`pypi-AgEIcHlwaS5vcmc…`)                       |
 | `jwt`               | JSON Web Tokens                                                 |
 | `private_key`       | PEM private keys, including truncated ones                      |
 

@@ -17,6 +17,8 @@ var (
 	fakeJWT     = "eyJ" + strings.Repeat("a", 12) + ".eyJ" + strings.Repeat("b", 12) + "." + strings.Repeat("c", 12)
 	fakeGoogle  = "AIza" + strings.Repeat("Sy9_", 8) + "a-B"
 	fakeStripe  = "sk_" + "live_" + strings.Repeat("4eC39HqLyjWDarjt", 2)
+	fakeNPM     = "npm_" + strings.Repeat("a1B2c3", 6)
+	fakePyPI    = "pypi-" + "AgEIcHlwaS5vcmc" + strings.Repeat("Q2xh_-", 10)
 	fakePEM     = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA " + "PRIVATE KEY-----"
 )
 
@@ -34,6 +36,8 @@ func TestSecretsDetectEachFormat(t *testing.T) {
 		{"google api key", fakeGoogle, "google_api_key"},
 		{"stripe secret key", fakeStripe, "stripe_key"},
 		{"stripe restricted test key", "rk_" + "test_" + strings.Repeat("Ab1", 9), "stripe_key"},
+		{"npm token", fakeNPM, "npm_token"},
+		{"pypi token", fakePyPI, "pypi_token"},
 		{"pem private key", fakePEM, "private_key"},
 		{"pem key without a type", "-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----", "private_key"},
 	}
@@ -65,6 +69,8 @@ func TestSecretsIgnoreOrdinaryText(t *testing.T) {
 		"commit 5b313676b187cb2ece76cc5ba1b6f318f8d18fb5 broke the build",
 		"eyJhbGciOiJub25lIn0 is only a JWT header, not a token",
 		"XAKIA" + strings.Repeat("Q", 16),          // prefix is not at a word boundary
+		"run npm_install_hook before publishing",   // npm_ prefix in an identifier
+		"pypi-" + "AgEI" + strings.Repeat("Q", 60), // not issued by pypi.org
 		"pk_" + "live_" + strings.Repeat("Ab1", 9), // publishable keys are public
 		"AIza" + strings.Repeat("x", 20),           // too short to be a Google API key
 	}

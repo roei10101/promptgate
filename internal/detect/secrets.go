@@ -47,6 +47,11 @@ func Secrets() []Detector {
 		// Test keys cannot move money but do expose account data, so they are
 		// matched too. Publishable keys (pk_) are public by design and are not.
 		regexDetector{"stripe_key", regexp.MustCompile(`\b[sr]k_(?:live|test)_[0-9A-Za-z]{24,247}\b`)},
+		// npm access tokens: "npm_" followed by 36 alphanumerics.
+		regexDetector{"npm_token", regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`)},
+		// PyPI API tokens are macaroons whose first bytes always encode the
+		// location "pypi.org", which gives them a fixed base64 prefix.
+		regexDetector{"pypi_token", regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`)},
 		// JSON Web Tokens: three base64url segments, the first two of which
 		// are JSON objects and therefore start with "eyJ".
 		regexDetector{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)},
