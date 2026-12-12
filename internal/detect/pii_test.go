@@ -64,3 +64,31 @@ func TestPIIIsNotPartOfSecrets(t *testing.T) {
 		t.Errorf("Secrets() matched a card number: %+v", got)
 	}
 }
+
+func TestEmailAddressesAreDetected(t *testing.T) {
+	for _, addr := range []string{
+		"dana@example.com",
+		"first.last+tag@mail.example.co.il",
+		"ops_team-2@sub-domain.example.org",
+	} {
+		text := "please reply to " + addr + ", thanks"
+		got := Scan(text, PII())
+		if len(got) != 1 || got[0].Detector != "email_address" || text[got[0].Start:got[0].End] != addr {
+			t.Errorf("%q: findings = %+v, want one email_address covering it", addr, got)
+		}
+	}
+}
+
+func TestTextThatIsNotAnEmailAddressIsIgnored(t *testing.T) {
+	for _, text := range []string{
+		"tag me @dana on the PR",
+		"use the decorator @app.route",
+		"git@github",             // no top-level domain
+		"user@localhost",         // no dot in the domain
+		"pip install pkg==1.0@x", // not a domain
+	} {
+		if got := Scan(text, PII()); len(got) != 0 {
+			t.Errorf("Scan(%q) = %+v, want no findings", text, got)
+		}
+	}
+}

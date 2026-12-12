@@ -10,6 +10,10 @@ import "regexp"
 func PII() []Detector {
 	return []Detector{
 		cardNumberDetector{},
+		// E-mail addresses: a dot-atom local part, then a domain with at
+		// least one dot and an alphabetic top-level domain.
+		regexDetector{"email_address", regexp.MustCompile(
+			`\b[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}\b`)},
 	}
 }
 
