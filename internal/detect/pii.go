@@ -14,6 +14,12 @@ func PII() []Detector {
 		// least one dot and an alphabetic top-level domain.
 		regexDetector{"email_address", regexp.MustCompile(
 			`\b[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}\b`)},
+		// Phone numbers in international format: a leading "+", a country
+		// code that does not start with 0, and 8 to 15 digits in total,
+		// optionally separated by single spaces, dots or hyphens. Local
+		// formats ("054-1234567") are ambiguous with other numbers and are
+		// deliberately not matched.
+		regexDetector{"phone_number", regexp.MustCompile(`\+[1-9](?:[ .-]?\d){7,14}\b`)},
 	}
 }
 

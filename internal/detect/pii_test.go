@@ -92,3 +92,33 @@ func TestTextThatIsNotAnEmailAddressIsIgnored(t *testing.T) {
 		}
 	}
 }
+
+func TestInternationalPhoneNumbersAreDetected(t *testing.T) {
+	for _, phone := range []string{
+		"+972541234567",
+		"+972 54 123 4567",
+		"+1-415-555-0132",
+		"+44 20 7946 0958",
+		"+49.30.901820",
+	} {
+		text := "call me at " + phone + " tomorrow"
+		got := Scan(text, PII())
+		if len(got) != 1 || got[0].Detector != "phone_number" || text[got[0].Start:got[0].End] != phone {
+			t.Errorf("%q: findings = %+v, want one phone_number covering it", phone, got)
+		}
+	}
+}
+
+func TestNumbersThatAreNotInternationalPhonesAreIgnored(t *testing.T) {
+	for _, text := range []string{
+		"054-1234567",        // local format is not matched
+		"version +1.2",       // too few digits
+		"offset +0300",       // country codes do not start with 0
+		"score +12345",       // too few digits
+		"x = a +b + 1234567", // the "+" is followed by a letter
+	} {
+		if got := Scan(text, PII()); len(got) != 0 {
+			t.Errorf("Scan(%q) = %+v, want no findings", text, got)
+		}
+	}
+}
