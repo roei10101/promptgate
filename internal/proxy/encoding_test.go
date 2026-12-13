@@ -100,10 +100,15 @@ func TestGzipBodyIsRedacted(t *testing.T) {
 // decompression.
 func TestGzipBombIsRejected(t *testing.T) {
 	up := newUpstream(t)
-	gw, _ := newGateway(t, up, ModeBlock, 2048)
-	bomb := gzipped(t, `{"content":"`+strings.Repeat("a", 1<<20)+`"}`)
-	if len(bomb) > 2048 {
-		t.Fatalf("test setup: compressed body is %d bytes, want under the 2048 byte limit", len(bomb))
+	const limit = 2048
+	gw, _ := newGateway(t, up, ModeBlock, limit)
+	// 32x the limit once inflated, but small enough that any deflate
+	// encoder keeps it far below the limit on the wire. A 1 MiB payload
+	// landed right at the limit and depended on the Go version's
+	// compressor (2092 bytes on Go 1.27).
+	bomb := gzipped(t, `{"content":"`+strings.Repeat("a", 32*limit)+`"}`)
+	if len(bomb) >= limit {
+		t.Fatalf("test setup: compressed body is %d bytes, want under the %d byte limit", len(bomb), limit)
 	}
 
 	resp := postEncoded(t, gw+"/v1/chat", "gzip", bomb)
