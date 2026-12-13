@@ -30,14 +30,24 @@ jobs:
           version: v2.5.0
 
   test:
+    name: test (${{ matrix.go-version || 'go.mod' }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum version from go.mod, plus the latest release so a
+        # new toolchain can't break the tests without CI noticing.
+        include:
+          - go-version-file: go.mod
+          - go-version: stable
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.go-version-file }}
+          go-version: ${{ matrix.go-version }}
 
       - name: Check formatting
         run: |
