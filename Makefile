@@ -1,4 +1,4 @@
-.PHONY: all build test lint fmt run web
+.PHONY: all build test bench lint fmt run web
 
 all: lint test build
 
@@ -7,6 +7,11 @@ build:
 
 test:
 	go test -race -cover ./...
+
+# Benchmarks only, no tests. Compare runs with benchstat:
+#   make bench > old.txt; (change); make bench > new.txt; benchstat old.txt new.txt
+bench:
+	go test -run '^$$' -bench . -benchmem -count 6 ./...
 
 lint:
 	@test -z "$$(gofmt -l .)" || (echo "gofmt needed on:"; gofmt -l .; exit 1)
