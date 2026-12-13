@@ -54,8 +54,6 @@ type options struct {
 	showVersion   bool
 }
 
-// parseOptions reads flags, falling back to PROMPTGATE_* environment
-// variables and then to the built-in defaults.
 // detectors returns the detector set for the options: the credential
 // detectors always, plus the personal-data detectors when -pii is set.
 func detectors(opts options) []detect.Detector {
@@ -66,6 +64,8 @@ func detectors(opts options) []detect.Detector {
 	return ds
 }
 
+// parseOptions reads flags, falling back to PROMPTGATE_* environment
+// variables and then to the built-in defaults.
 func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (options, error) {
 	env := func(key, fallback string) string {
 		if v := getenv(key); v != "" {
