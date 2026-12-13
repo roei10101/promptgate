@@ -12,8 +12,8 @@ func PII() []Detector {
 		cardNumberDetector{},
 		// E-mail addresses: a dot-atom local part, then a domain with at
 		// least one dot and an alphabetic top-level domain.
-		regexDetector{"email_address", regexp.MustCompile(
-			`\b[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}\b`)},
+		withHints(regexDetector{"email_address", regexp.MustCompile(
+			`\b[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}\b`)}, "@"),
 		// Phone numbers in international format: a leading "+", a country
 		// code that does not start with 0, and 8 to 15 digits in total,
 		// optionally separated by single spaces, dots or hyphens. Local

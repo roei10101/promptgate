@@ -25,6 +25,31 @@ func (d regexDetector) Scan(s string) []Finding {
 	return out
 }
 
+// hinted wraps a detector with literal substrings that every match is
+// known to contain, and skips the scan when none of them occur. Go's regexp
+// can only skip ahead on a literal at the very start of a pattern, and most
+// patterns here start with \b, so without the hint the engine tries every
+// position of a mostly clean prompt.
+type hinted struct {
+	Detector
+	hints []string
+}
+
+// withHints returns d guarded by hints. Each hint must be a substring of
+// every possible match, or matches would be missed.
+func withHints(d Detector, hints ...string) Detector {
+	return hinted{Detector: d, hints: hints}
+}
+
+func (h hinted) Scan(s string) []Finding {
+	for _, hint := range h.hints {
+		if strings.Contains(s, hint) {
+			return h.Detector.Scan(s)
+		}
+	}
+	return nil
+}
+
 // submatchDetector reports one capture group of every match, so a finding
 // can cover just the sensitive part of a larger pattern (for example the
 // password inside a connection URL). Matches for which skip returns true are
@@ -82,34 +107,36 @@ func isPlaceholderPassword(p string) bool {
 func Secrets() []Detector {
 	return []Detector{
 		// Long-term (AKIA) and temporary (ASIA) AWS access key IDs.
-		regexDetector{"aws_access_key_id", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
+		withHints(regexDetector{"aws_access_key_id", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)}, "AKIA", "ASIA"),
 		// Classic GitHub tokens: personal (ghp), OAuth (gho), user-to-server
 		// (ghu), server-to-server (ghs) and refresh (ghr).
-		regexDetector{"github_token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,255}\b`)},
+		withHints(regexDetector{"github_token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,255}\b`)},
+			"ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
 		// Fine-grained GitHub personal access tokens.
-		regexDetector{"github_token", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,255}`)},
+		withHints(regexDetector{"github_token", regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,255}`)}, "github_pat_"),
 		// Slack bot, user, app, refresh and legacy tokens.
-		regexDetector{"slack_token", regexp.MustCompile(`\bxox[abeprs]-[A-Za-z0-9-]{10,}`)},
+		withHints(regexDetector{"slack_token", regexp.MustCompile(`\bxox[abeprs]-[A-Za-z0-9-]{10,}`)}, "xox"),
 		// API keys in the "sk-" family used by several LLM providers.
-		regexDetector{"llm_api_key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)},
+		withHints(regexDetector{"llm_api_key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)}, "sk-"),
 		// Google API keys (Maps, Gemini, Firebase and other Google Cloud
 		// APIs): "AIza" followed by 35 URL-safe base64 characters.
-		regexDetector{"google_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+		withHints(regexDetector{"google_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)}, "AIza"),
 		// Stripe secret (sk_) and restricted (rk_) keys, live and test mode.
 		// Test keys cannot move money but do expose account data, so they are
 		// matched too. Publishable keys (pk_) are public by design and are not.
-		regexDetector{"stripe_key", regexp.MustCompile(`\b[sr]k_(?:live|test)_[0-9A-Za-z]{24,247}\b`)},
+		withHints(regexDetector{"stripe_key", regexp.MustCompile(`\b[sr]k_(?:live|test)_[0-9A-Za-z]{24,247}\b`)},
+			"k_live_", "k_test_"),
 		// npm access tokens: "npm_" followed by 36 alphanumerics.
-		regexDetector{"npm_token", regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`)},
+		withHints(regexDetector{"npm_token", regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`)}, "npm_"),
 		// PyPI API tokens are macaroons whose first bytes always encode the
 		// location "pypi.org", which gives them a fixed base64 prefix.
-		regexDetector{"pypi_token", regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`)},
+		withHints(regexDetector{"pypi_token", regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`)}, "pypi-AgEIcHlwaS5vcmc"),
 		// Passwords in database and broker connection URLs. Only the password
 		// is reported, so redaction keeps the rest of the URL readable.
-		submatchDetector{"database_password", databaseURL, 1, isPlaceholderPassword},
+		withHints(submatchDetector{"database_password", databaseURL, 1, isPlaceholderPassword}, "://"),
 		// JSON Web Tokens: three base64url segments, the first two of which
 		// are JSON objects and therefore start with "eyJ".
-		regexDetector{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)},
+		withHints(regexDetector{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)}, "eyJ"),
 		// PEM private keys. The match runs to the END line, or to the end of
 		// the string when the key is truncated, so no key material survives.
 		regexDetector{"private_key", regexp.MustCompile(

@@ -189,3 +189,27 @@ func TestDatabaseURLWithoutARealPasswordIsIgnored(t *testing.T) {
 		}
 	}
 }
+
+// countingDetector records how often it is asked to scan.
+type countingDetector struct{ calls *int }
+
+func (countingDetector) Name() string { return "counting" }
+
+func (d countingDetector) Scan(string) []Finding {
+	*d.calls++
+	return []Finding{{Detector: "counting", Start: 0, End: 1}}
+}
+
+func TestHintedScansOnlyWhenAHintOccurs(t *testing.T) {
+	calls := 0
+	d := withHints(countingDetector{&calls}, "AKIA", "ASIA")
+	if got := d.Scan("no credentials here"); got != nil || calls != 0 {
+		t.Fatalf("Scan without hint = %v after %d calls, want nil and no call", got, calls)
+	}
+	if got := d.Scan("key ASIA..."); len(got) != 1 || calls != 1 {
+		t.Fatalf("Scan with hint = %v after %d calls, want one finding from one call", got, calls)
+	}
+	if d.Name() != "counting" {
+		t.Fatalf("Name() = %q, want the wrapped detector's name", d.Name())
+	}
+}
