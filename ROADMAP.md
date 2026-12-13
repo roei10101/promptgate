@@ -25,7 +25,7 @@ revised as the design becomes clearer.
 - [ ] Allow-list for known-safe values (test keys, documentation examples)
 - [ ] Prompt-injection heuristics for tool results and retrieved documents
 - [ ] Scan responses, including streamed (SSE) responses, for leaked system-prompt canaries
-- [ ] Benchmarks for the detectors and the proxy hot path
+- [x] Benchmarks for the detectors and the proxy hot path (`make bench`)
 
 ## Milestone 3 — Policy and configuration
 
