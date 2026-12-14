@@ -18,7 +18,7 @@ credentials** — before they leave your network.
                    └─ structured audit log (never the secret itself)
 ```
 
-**Try it in your browser:** [promptgate-playground.vercel.app](https://promptgate-playground.vercel.app)
+**Try it in your browser:** [promptgate.roeiduenyas.dev](https://promptgate.roeiduenyas.dev)
 runs the same detectors compiled to WebAssembly. Nothing you type leaves the page.
 
 ## Why

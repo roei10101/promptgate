@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Opt-in personal-data detection (`-pii`): e-mail addresses, international
   phone numbers and payment card numbers validated with the Luhn check.
 - In-browser playground: the detectors compiled to WebAssembly, deployed as a
-  static site at <https://promptgate-playground.vercel.app>.
+  static site at <https://promptgate.roeiduenyas.dev>.
 
 ## [0.2.0] - 2026-12-07
 
