@@ -48,6 +48,7 @@ type options struct {
 	listen        string
 	upstream      *url.URL
 	mode          proxy.Mode
+	detectorModes map[string]proxy.Mode
 	uninspectable proxy.Uninspectable
 	pii           bool
 	maxBodyBytes  int64
@@ -82,6 +83,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"base URL of the LLM API to forward to, required (env PROMPTGATE_UPSTREAM)")
 	mode := fs.String("mode", env("PROMPTGATE_MODE", string(proxy.ModeBlock)),
 		"what to do with a request that contains a secret: block, redact or monitor (env PROMPTGATE_MODE)")
+	detectorModes := fs.String("detector-modes", env("PROMPTGATE_DETECTOR_MODES", ""),
+		"per-detector modes that override -mode, e.g. private_key=block,email_address=redact (env PROMPTGATE_DETECTOR_MODES)")
 	uninspectable := fs.String("uninspectable", env("PROMPTGATE_UNINSPECTABLE", string(proxy.UninspectableReject)),
 		"what to do with a JSON body that cannot be inspected (malformed, or compressed other than gzip): reject or forward (env PROMPTGATE_UNINSPECTABLE)")
 	maxBody := fs.String("max-body-bytes", env("PROMPTGATE_MAX_BODY_BYTES", strconv.Itoa(proxy.DefaultMaxBodyBytes)),
@@ -116,6 +119,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if opts.mode, err = proxy.ParseMode(*mode); err != nil {
 		return options{}, err
 	}
+	if opts.detectorModes, err = proxy.ParseDetectorModes(*detectorModes); err != nil {
+		return options{}, err
+	}
 	if opts.uninspectable, err = proxy.ParseUninspectable(*uninspectable); err != nil {
 		return options{}, err
 	}
@@ -143,6 +149,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	handler, err := proxy.New(proxy.Config{
 		Upstream:      opts.upstream,
 		Mode:          opts.mode,
+		DetectorModes: opts.detectorModes,
 		Uninspectable: opts.uninspectable,
 		Detectors:     detectors(opts),
 		MaxBodyBytes:  opts.maxBodyBytes,
@@ -162,7 +169,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "uninspectable", string(opts.uninspectable), "pii", opts.pii)
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii)
 
 	select {
 	case err := <-errc:

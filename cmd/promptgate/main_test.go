@@ -46,6 +46,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		"PROMPTGATE_MAX_BODY_BYTES": "2048",
 		"PROMPTGATE_UNINSPECTABLE":  "forward",
 		"PROMPTGATE_PII":            "true",
+		"PROMPTGATE_DETECTOR_MODES": "private_key=block",
 	})
 
 	opts, err := parseOptions(nil, environment, io.Discard)
@@ -54,7 +55,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 	}
 	if opts.upstream.Host != "localhost:11434" || opts.mode != proxy.ModeRedact ||
 		opts.listen != ":9000" || opts.maxBodyBytes != 2048 || opts.uninspectable != proxy.UninspectableForward ||
-		!opts.pii {
+		!opts.pii || opts.detectorModes["private_key"] != proxy.ModeBlock {
 		t.Errorf("environment not applied: %+v", opts)
 	}
 
@@ -76,6 +77,7 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"invalid pii":             {"-upstream", "https://api.example", "-pii", "sometimes"},
 		"invalid max-body-bytes":  {"-upstream", "https://api.example", "-max-body-bytes", "-1"},
 		"unexpected argument":     {"-upstream", "https://api.example", "serve"},
+		"want name=mode":          {"-upstream", "https://api.example", "-detector-modes", "jwt"},
 	}
 	for want, args := range cases {
 		_, err := parseOptions(args, env(nil), io.Discard)
@@ -118,5 +120,13 @@ func TestDetectorsIncludePIIOnlyWhenEnabled(t *testing.T) {
 		if !has(on, name) {
 			t.Errorf("-pii does not enable %s", name)
 		}
+	}
+}
+
+func TestDetectorModeForADisabledDetectorFailsAtStartup(t *testing.T) {
+	err := run(t.Context(), []string{"-upstream", "https://api.example", "-detector-modes", "email_address=redact"},
+		env(nil), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "email_address") {
+		t.Errorf("error = %v, want one naming the disabled detector", err)
 	}
 }
