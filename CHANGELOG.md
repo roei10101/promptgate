@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   phone numbers and payment card numbers validated with the Luhn check.
 - In-browser playground: the detectors compiled to WebAssembly, deployed as a
   static site at <https://promptgate.roeiduenyas.dev>.
+- Per-detector actions with `-detector-modes` (`PROMPTGATE_DETECTOR_MODES`),
+  e.g. `private_key=block,email_address=redact`. The strictest action among
+  a request's findings applies.
+
+### Changed
+
+- The `action` field of the "sensitive data in request" log line is the
+  action taken for that request, which can differ from `-mode` when
+  per-detector modes are set.
 
 ## [0.2.0] - 2026-12-07
 

@@ -115,6 +115,22 @@ replaced with a random 128-bit ID, because the value is written into logs.
 `block` is the default. `monitor` is useful for a trial run to see what would
 be caught before enforcing.
 
+### Per-detector modes
+
+`-mode` applies to every detector. `-detector-modes` overrides it for named
+detectors, so a private key can be blocked while e-mail addresses are only
+redacted:
+
+```bash
+promptgate -upstream https://api.openai.com -pii true -mode monitor \
+  -detector-modes private_key=block,aws_access_key_id=block,email_address=redact
+```
+
+A request takes the strictest action among its findings: one finding in
+`block` mode rejects it; otherwise findings in `redact` mode are redacted and
+the rest are forwarded as they are and logged. Naming a detector that is not
+enabled (a personal-data detector without `-pii true`) is a startup error.
+
 Request bodies sent with `Content-Encoding: gzip` are decompressed and
 inspected like any other body, then forwarded uncompressed (without the
 `Content-Encoding` header). The size limit applies to the decompressed body,
@@ -184,6 +200,7 @@ Flags take precedence over environment variables.
 | `-upstream`       | `PROMPTGATE_UPSTREAM`       | — (required)     | Base URL of the LLM API                  |
 | `-listen`         | `PROMPTGATE_LISTEN`         | `127.0.0.1:8080` | Address to listen on                     |
 | `-mode`           | `PROMPTGATE_MODE`           | `block`          | `block`, `redact` or `monitor`           |
+| `-detector-modes` | `PROMPTGATE_DETECTOR_MODES` | —                | Per-detector modes, `name=mode,...` (see above) |
 | `-uninspectable`  | `PROMPTGATE_UNINSPECTABLE`  | `reject`         | `reject` or `forward` a JSON body that cannot be inspected |
 | `-pii`            | `PROMPTGATE_PII`            | `false`          | Also detect personal data (see above)    |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`) |
