@@ -211,7 +211,7 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		return false
 	}
 
-	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors)
+	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors, nil)
 	if !ok {
 		if g.uninspectable(w, r, http.StatusBadRequest, "body is not a single valid JSON document") {
 			return true
