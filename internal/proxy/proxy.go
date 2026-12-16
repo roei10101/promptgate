@@ -44,6 +44,33 @@ func ParseMode(s string) (Mode, error) {
 	}
 }
 
+// ParseDetectorModes parses per-detector modes written as a comma-separated
+// list of name=mode pairs, e.g. "private_key=block,email_address=redact".
+// An empty string yields a nil map. Detector names are checked later, by
+// New, against the detectors actually configured.
+func ParseDetectorModes(s string) (map[string]Mode, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	modes := make(map[string]Mode)
+	for _, pair := range strings.Split(s, ",") {
+		name, value, found := strings.Cut(pair, "=")
+		name = strings.TrimSpace(name)
+		if !found || name == "" {
+			return nil, fmt.Errorf("invalid detector mode %q (want name=mode)", strings.TrimSpace(pair))
+		}
+		if _, dup := modes[name]; dup {
+			return nil, fmt.Errorf("detector %q is given a mode twice", name)
+		}
+		m, err := ParseMode(value)
+		if err != nil {
+			return nil, fmt.Errorf("detector %q: %w", name, err)
+		}
+		modes[name] = m
+	}
+	return modes, nil
+}
+
 // Uninspectable decides what happens to a JSON request whose body the
 // gateway cannot inspect: malformed JSON, or a compression it cannot undo.
 type Uninspectable string
@@ -88,6 +115,11 @@ type Config struct {
 	Uninspectable Uninspectable
 	// Detectors defaults to detect.Secrets().
 	Detectors []detect.Detector
+	// DetectorModes overrides Mode for individual detectors, keyed by
+	// detector name. A request is blocked if any of its findings is in
+	// block mode; otherwise findings in redact mode are redacted and the
+	// rest are only logged.
+	DetectorModes map[string]Mode
 	// MaxBodyBytes defaults to DefaultMaxBodyBytes.
 	MaxBodyBytes int64
 	// Logger defaults to slog.Default().
@@ -121,6 +153,9 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	if cfg.Detectors == nil {
 		cfg.Detectors = detect.Secrets()
+	}
+	if err := checkDetectorModes(cfg.DetectorModes, cfg.Detectors); err != nil {
+		return nil, err
 	}
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = DefaultMaxBodyBytes
@@ -211,22 +246,24 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		return false
 	}
 
-	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors, nil)
+	shouldRedact := func(detector string) bool { return g.modeFor(detector) == ModeRedact }
+	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors, shouldRedact)
 	if !ok {
 		if g.uninspectable(w, r, http.StatusBadRequest, "body is not a single valid JSON document") {
 			return true
 		}
 	} else if len(violations) > 0 {
 		sortViolations(violations)
+		action, blocking := g.decide(violations)
 		g.cfg.Logger.Warn("sensitive data in request", "request_id", RequestID(r.Context()),
-			"action", string(g.cfg.Mode), "method", r.Method, "path", r.URL.Path,
+			"action", string(action), "method", r.Method, "path", r.URL.Path,
 			"detectors", detectorNames(violations), "findings", len(violations))
 
-		switch g.cfg.Mode {
+		switch action {
 		case ModeBlock:
 			w.Header().Set(ActionHeader, "blocked")
 			writeError(w, r, http.StatusForbidden, "promptgate_blocked",
-				"request blocked: it contains "+strings.Join(detectorNames(violations), ", "), violations)
+				"request blocked: it contains "+strings.Join(detectorNames(blocking), ", "), violations)
 			return true
 		case ModeRedact:
 			body = redacted
@@ -240,6 +277,51 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	r.ContentLength = int64(len(body))
 	r.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	return false
+}
+
+// modeFor returns the mode that applies to findings of one detector.
+func (g *gateway) modeFor(detector string) Mode {
+	if m, ok := g.cfg.DetectorModes[detector]; ok {
+		return m
+	}
+	return g.cfg.Mode
+}
+
+// decide picks what happens to a request from the modes of its findings:
+// block wins over redact, which wins over monitor. blocking holds the
+// violations that caused a block.
+func (g *gateway) decide(violations []Violation) (action Mode, blocking []Violation) {
+	action = ModeMonitor
+	for _, v := range violations {
+		switch g.modeFor(v.Detector) {
+		case ModeBlock:
+			action = ModeBlock
+			blocking = append(blocking, v)
+		case ModeRedact:
+			if action == ModeMonitor {
+				action = ModeRedact
+			}
+		}
+	}
+	return action, blocking
+}
+
+// checkDetectorModes reports modes that are invalid or name a detector
+// that is not configured, which would otherwise be silently ignored.
+func checkDetectorModes(modes map[string]Mode, detectors []detect.Detector) error {
+	known := make(map[string]bool, len(detectors))
+	for _, d := range detectors {
+		known[d.Name()] = true
+	}
+	for name, m := range modes {
+		if !known[name] {
+			return fmt.Errorf("detector mode for %q: no such detector is enabled", name)
+		}
+		if _, err := ParseMode(string(m)); err != nil {
+			return fmt.Errorf("detector %q: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // uninspectable applies the configured policy to a body the gateway could
