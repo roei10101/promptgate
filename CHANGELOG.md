@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow-list for known-safe values with `-allow-file`
   (`PROMPTGATE_ALLOW_FILE`): test keys and documentation examples listed
   there are never reported. Matching is on the whole finding.
+- Model allow-list with `-allowed-models` (`PROMPTGATE_ALLOWED_MODELS`):
+  JSON requests for any other model are rejected with `403`
+  `promptgate_model_not_allowed`; entries ending in `*` match a prefix.
 
 ### Changed
 

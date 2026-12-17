@@ -212,6 +212,22 @@ test key never hides a longer real token that starts with it. For
 list. The values are not logged; the startup line only reports how many were
 loaded.
 
+### Model allow-list
+
+To keep clients on the models you have approved, list them with
+`-allowed-models`. An entry ending in `*` matches every model with that
+prefix, which covers dated snapshots:
+
+```sh
+promptgate -upstream https://api.openai.com -allowed-models 'gpt-4o-mini,gpt-4.1-*'
+```
+
+The gateway reads the top-level `"model"` field of JSON requests (used by
+the common chat and completion APIs) and answers anything else with
+`403` and `"type": "promptgate_model_not_allowed"` before the body is scanned
+or forwarded. Requests without a `model` field, such as file uploads, pass
+through. APIs that put the model in the URL path are not covered.
+
 ## Configuration
 
 Flags take precedence over environment variables.
@@ -225,6 +241,7 @@ Flags take precedence over environment variables.
 | `-uninspectable`  | `PROMPTGATE_UNINSPECTABLE`  | `reject`         | `reject` or `forward` a JSON body that cannot be inspected |
 | `-pii`            | `PROMPTGATE_PII`            | `false`          | Also detect personal data (see above)    |
 | `-allow-file`     | `PROMPTGATE_ALLOW_FILE`     | —                | File of known-safe values to ignore (see above) |
+| `-allowed-models` | `PROMPTGATE_ALLOWED_MODELS` | — (any model)    | Models clients may request, `a,b,prefix-*` (see above) |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`) |
 | `-version`        |                             |                  | Print the version and exit               |
 

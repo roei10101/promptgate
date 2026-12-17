@@ -32,7 +32,7 @@ revised as the design becomes clearer.
 - [ ] Configuration file (JSON) with validation and a `promptgate check-config` command
 - [ ] Multiple upstreams with path- or host-based routing
 - [ ] Policies per route and per client
-- [ ] Model allow-list (reject requests for models that are not approved)
+- [x] Model allow-list (reject requests for models that are not approved)
 - [ ] Hot reload of configuration on SIGHUP
 
 ## Milestone 4 — Access control and limits
