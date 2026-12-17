@@ -120,6 +120,11 @@ type Config struct {
 	// block mode; otherwise findings in redact mode are redacted and the
 	// rest are only logged.
 	DetectorModes map[string]Mode
+	// AllowedModels, when non-empty, limits the "model" field of JSON
+	// requests to these names; an entry ending in "*" is a prefix. Requests
+	// for any other model are rejected before they reach the upstream.
+	// Requests without a model field are not affected.
+	AllowedModels []string
 	// MaxBodyBytes defaults to DefaultMaxBodyBytes.
 	MaxBodyBytes int64
 	// Logger defaults to slog.Default().
@@ -244,6 +249,17 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		return false
+	}
+
+	if len(g.cfg.AllowedModels) > 0 {
+		if model, ok := requestModel(body); ok && !modelAllowed(g.cfg.AllowedModels, model) {
+			g.cfg.Logger.Warn("model not allowed", "request_id", RequestID(r.Context()),
+				"method", r.Method, "path", r.URL.Path, "model", model)
+			w.Header().Set(ActionHeader, "blocked")
+			writeError(w, r, http.StatusForbidden, "promptgate_model_not_allowed",
+				fmt.Sprintf("model %q is not on the gateway's allow-list", model), nil)
+			return true
+		}
 	}
 
 	shouldRedact := func(detector string) bool { return g.modeFor(detector) == ModeRedact }
