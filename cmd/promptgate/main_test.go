@@ -2,6 +2,8 @@ package main
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -78,6 +80,7 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"invalid max-body-bytes":  {"-upstream", "https://api.example", "-max-body-bytes", "-1"},
 		"unexpected argument":     {"-upstream", "https://api.example", "serve"},
 		"want name=mode":          {"-upstream", "https://api.example", "-detector-modes", "jwt"},
+		"read allow-file":         {"-upstream", "https://api.example", "-allow-file", "does-not-exist.txt"},
 	}
 	for want, args := range cases {
 		_, err := parseOptions(args, env(nil), io.Discard)
@@ -128,5 +131,28 @@ func TestDetectorModeForADisabledDetectorFailsAtStartup(t *testing.T) {
 		env(nil), io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "email_address") {
 		t.Errorf("error = %v, want one naming the disabled detector", err)
+	}
+}
+
+func TestAllowFileSkipsCommentsAndBlankLines(t *testing.T) {
+	testKey := "AKIA" + strings.Repeat("T", 16)
+	path := filepath.Join(t.TempDir(), "allow.txt")
+	content := "# provider test keys\n\n  " + testKey + "  \r\n#" + testKey + "x\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	opts, err := parseOptions(nil, env(map[string]string{
+		"PROMPTGATE_UPSTREAM":   "https://api.example",
+		"PROMPTGATE_ALLOW_FILE": path,
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.allow) != 1 || opts.allow[0] != testKey {
+		t.Fatalf("allow = %q, want only the uncommented key", opts.allow)
+	}
+	if findings := detect.Scan("key "+testKey, detectors(opts)); len(findings) != 0 {
+		t.Errorf("allow-listed key still reported: %+v", findings)
 	}
 }

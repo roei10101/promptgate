@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -51,18 +52,39 @@ type options struct {
 	detectorModes map[string]proxy.Mode
 	uninspectable proxy.Uninspectable
 	pii           bool
+	allow         []string
 	maxBodyBytes  int64
 	showVersion   bool
 }
 
 // detectors returns the detector set for the options: the credential
-// detectors always, plus the personal-data detectors when -pii is set.
+// detectors always, plus the personal-data detectors when -pii is set, all
+// of them ignoring the values from -allow-file.
 func detectors(opts options) []detect.Detector {
 	ds := detect.Secrets()
 	if opts.pii {
 		ds = append(ds, detect.PII()...)
 	}
-	return ds
+	return detect.AllowList(ds, opts.allow)
+}
+
+// readAllowList reads known-safe values from path, one per line. Surrounding
+// whitespace is trimmed, and blank lines and lines starting with # are
+// skipped so the file can be commented.
+func readAllowList(path string) ([]string, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path comes from the operator
+	if err != nil {
+		return nil, fmt.Errorf("read allow-file: %w", err)
+	}
+	var values []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		values = append(values, line)
+	}
+	return values, nil
 }
 
 // parseOptions reads flags, falling back to PROMPTGATE_* environment
@@ -91,6 +113,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"largest request body to accept, in bytes (env PROMPTGATE_MAX_BODY_BYTES)")
 	pii := fs.String("pii", env("PROMPTGATE_PII", "false"),
 		"also detect personal data (card numbers, e-mail addresses, international phone numbers): true or false (env PROMPTGATE_PII)")
+	allowFile := fs.String("allow-file", env("PROMPTGATE_ALLOW_FILE", ""),
+		"file of known-safe values (test keys, documentation examples), one per line, that are never reported (env PROMPTGATE_ALLOW_FILE)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -127,6 +151,11 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	}
 	if opts.pii, err = strconv.ParseBool(*pii); err != nil {
 		return options{}, fmt.Errorf("invalid pii %q: want true or false", *pii)
+	}
+	if *allowFile != "" {
+		if opts.allow, err = readAllowList(*allowFile); err != nil {
+			return options{}, err
+		}
 	}
 	opts.maxBodyBytes, err = strconv.ParseInt(*maxBody, 10, 64)
 	if err != nil || opts.maxBodyBytes <= 0 {
@@ -169,7 +198,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii)
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow))
 
 	select {
 	case err := <-errc:
