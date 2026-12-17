@@ -49,6 +49,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		"PROMPTGATE_UNINSPECTABLE":  "forward",
 		"PROMPTGATE_PII":            "true",
 		"PROMPTGATE_DETECTOR_MODES": "private_key=block",
+		"PROMPTGATE_ALLOWED_MODELS": "llama3.1:8b,qwen2.5-*",
 	})
 
 	opts, err := parseOptions(nil, environment, io.Discard)
@@ -57,7 +58,8 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 	}
 	if opts.upstream.Host != "localhost:11434" || opts.mode != proxy.ModeRedact ||
 		opts.listen != ":9000" || opts.maxBodyBytes != 2048 || opts.uninspectable != proxy.UninspectableForward ||
-		!opts.pii || opts.detectorModes["private_key"] != proxy.ModeBlock {
+		!opts.pii || opts.detectorModes["private_key"] != proxy.ModeBlock ||
+		strings.Join(opts.models, ",") != "llama3.1:8b,qwen2.5-*" {
 		t.Errorf("environment not applied: %+v", opts)
 	}
 
@@ -81,6 +83,7 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"unexpected argument":     {"-upstream", "https://api.example", "serve"},
 		"want name=mode":          {"-upstream", "https://api.example", "-detector-modes", "jwt"},
 		"read allow-file":         {"-upstream", "https://api.example", "-allow-file", "does-not-exist.txt"},
+		"only allowed at the end": {"-upstream", "https://api.example", "-allowed-models", "gpt-*-mini"},
 	}
 	for want, args := range cases {
 		_, err := parseOptions(args, env(nil), io.Discard)

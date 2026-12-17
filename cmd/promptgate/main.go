@@ -53,6 +53,7 @@ type options struct {
 	uninspectable proxy.Uninspectable
 	pii           bool
 	allow         []string
+	models        []string
 	maxBodyBytes  int64
 	showVersion   bool
 }
@@ -115,6 +116,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"also detect personal data (card numbers, e-mail addresses, international phone numbers): true or false (env PROMPTGATE_PII)")
 	allowFile := fs.String("allow-file", env("PROMPTGATE_ALLOW_FILE", ""),
 		"file of known-safe values (test keys, documentation examples), one per line, that are never reported (env PROMPTGATE_ALLOW_FILE)")
+	allowedModels := fs.String("allowed-models", env("PROMPTGATE_ALLOWED_MODELS", ""),
+		"comma-separated models clients may request; an entry ending in * is a prefix (default: any model) (env PROMPTGATE_ALLOWED_MODELS)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -157,6 +160,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 			return options{}, err
 		}
 	}
+	if opts.models, err = proxy.ParseAllowedModels(*allowedModels); err != nil {
+		return options{}, err
+	}
 	opts.maxBodyBytes, err = strconv.ParseInt(*maxBody, 10, 64)
 	if err != nil || opts.maxBodyBytes <= 0 {
 		return options{}, fmt.Errorf("invalid max-body-bytes %q: want a positive integer", *maxBody)
@@ -181,6 +187,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		DetectorModes: opts.detectorModes,
 		Uninspectable: opts.uninspectable,
 		Detectors:     detectors(opts),
+		AllowedModels: opts.models,
 		MaxBodyBytes:  opts.maxBodyBytes,
 		Logger:        logger,
 	})
@@ -198,7 +205,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow))
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow), "allowed_models", opts.models)
 
 	select {
 	case err := <-errc:
