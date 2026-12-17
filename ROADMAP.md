@@ -22,7 +22,7 @@ revised as the design becomes clearer.
 - [x] More credential detectors (Google API keys, Stripe keys, npm/PyPI tokens, database URLs with passwords)
 - [x] PII detectors: e-mail addresses, phone numbers, payment card numbers with Luhn check
 - [x] Per-detector actions (e.g. block private keys, redact e-mail addresses)
-- [ ] Allow-list for known-safe values (test keys, documentation examples)
+- [x] Allow-list for known-safe values (test keys, documentation examples)
 - [ ] Prompt-injection heuristics for tool results and retrieved documents
 - [ ] Scan responses, including streamed (SSE) responses, for leaked system-prompt canaries
 - [x] Benchmarks for the detectors and the proxy hot path (`make bench`)

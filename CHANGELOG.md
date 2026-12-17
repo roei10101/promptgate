@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Per-detector actions with `-detector-modes` (`PROMPTGATE_DETECTOR_MODES`),
   e.g. `private_key=block,email_address=redact`. The strictest action among
   a request's findings applies.
+- Allow-list for known-safe values with `-allow-file`
+  (`PROMPTGATE_ALLOW_FILE`): test keys and documentation examples listed
+  there are never reported. Matching is on the whole finding.
 
 ### Changed
 

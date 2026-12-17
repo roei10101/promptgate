@@ -191,6 +191,27 @@ legitimate part of a prompt; in `block` mode they would stop real traffic, so
 | `email_address` | E-mail addresses with a real domain (not `@mentions`, decorators or `user@localhost`) |
 | `phone_number`  | Phone numbers in international format (`+972 54 123 4567`, `+1-415-555-0132`); local formats are not matched |
 
+### Allow-list
+
+Some values look exactly like credentials but are safe to send: provider test
+keys, the example keys from API documentation, fixtures from a test suite.
+List them in a file, one per line, and pass it with `-allow-file`:
+
+```text
+# allow.txt: blank lines and lines starting with # are ignored
+AKIAIOSFODNN7EXAMPLE
+```
+
+```sh
+promptgate -upstream https://api.openai.com -allow-file allow.txt
+```
+
+A finding is dropped only when its whole text is on the list, so an allowed
+test key never hides a longer real token that starts with it. For
+`database_password` the finding is the password alone, so that is the value to
+list. The values are not logged; the startup line only reports how many were
+loaded.
+
 ## Configuration
 
 Flags take precedence over environment variables.
@@ -203,6 +224,7 @@ Flags take precedence over environment variables.
 | `-detector-modes` | `PROMPTGATE_DETECTOR_MODES` | —                | Per-detector modes, `name=mode,...` (see above) |
 | `-uninspectable`  | `PROMPTGATE_UNINSPECTABLE`  | `reject`         | `reject` or `forward` a JSON body that cannot be inspected |
 | `-pii`            | `PROMPTGATE_PII`            | `false`          | Also detect personal data (see above)    |
+| `-allow-file`     | `PROMPTGATE_ALLOW_FILE`     | —                | File of known-safe values to ignore (see above) |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`) |
 | `-version`        |                             |                  | Print the version and exit               |
 
