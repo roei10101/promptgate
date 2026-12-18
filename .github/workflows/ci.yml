@@ -82,3 +82,26 @@ jobs:
 
       - name: Build
         run: make web
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build --build-arg VERSION=ci -t promptgate:ci .
+
+      # Start the image against an unreachable upstream: the health endpoint
+      # is answered by the gateway itself, so this checks that the binary
+      # starts, runs as non-root and listens on the published port.
+      - name: Smoke test
+        run: |
+          test "$(docker image inspect promptgate:ci --format '{{.Config.User}}')" = "nonroot:nonroot"
+          docker run -d --name promptgate -p 8080:8080 promptgate:ci -upstream http://127.0.0.1:9
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/healthz; then exit 0; fi
+            sleep 0.5
+          done
+          docker logs promptgate
+          exit 1
