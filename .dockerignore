@@ -1,0 +1,7 @@
+# Only go.mod, cmd/ and internal/ are needed to build the image.
+.git
+.github
+bin
+dist
+web
+*.md
