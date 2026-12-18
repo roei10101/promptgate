@@ -2,7 +2,7 @@
 
 # Build a static binary. The build stage runs on the build host's platform
 # and cross-compiles, so multi-arch images do not need emulation.
-FROM --platform=$BUILDPLATFORM golang:1.24 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 WORKDIR /src
 
 COPY go.mod ./
