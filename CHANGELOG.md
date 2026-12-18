@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Model allow-list with `-allowed-models` (`PROMPTGATE_ALLOWED_MODELS`):
   JSON requests for any other model are rejected with `403`
   `promptgate_model_not_allowed`; entries ending in `*` match a prefix.
+- Dockerfile for a distroless, non-root container image (`0.0.0.0:8080`
+  inside the container); CI builds it and smoke-tests `/healthz`.
 
 ### Changed
 

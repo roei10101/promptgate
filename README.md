@@ -56,6 +56,19 @@ cd promptgate
 make build        # bin/promptgate
 ```
 
+Or run it as a container. The image is built from the
+[Dockerfile](Dockerfile) on top of `distroless/static` and runs as a
+non-root user; inside it the gateway listens on `0.0.0.0:8080`:
+
+```sh
+docker build -t promptgate .
+docker run --rm -p 8080:8080 promptgate -upstream https://api.example.com
+```
+
+Every `PROMPTGATE_*` environment variable works with `docker run -e` too.
+To reach a model server on the Docker host, use `host.docker.internal`
+(Docker Desktop) or `--network host` (Linux).
+
 ## Quick start
 
 ```sh
