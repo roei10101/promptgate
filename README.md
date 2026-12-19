@@ -256,6 +256,7 @@ Flags take precedence over environment variables.
 | `-allow-file`     | `PROMPTGATE_ALLOW_FILE`     | —                | File of known-safe values to ignore (see above) |
 | `-allowed-models` | `PROMPTGATE_ALLOWED_MODELS` | — (any model)    | Models clients may request, `a,b,prefix-*` (see above) |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`) |
+| `-metrics-addr`   | `PROMPTGATE_METRICS_ADDR`   | — (off)          | Separate listener for Prometheus metrics (see below) |
 | `-version`        |                             |                  | Print the version and exit               |
 
 `GET /healthz` is answered by the gateway itself.
@@ -272,6 +273,29 @@ Every request gets one `request` line with its status, response size and
 duration. The query string is never logged, since some clients put API keys
 in it, and `GET /healthz` is logged at debug level so probes do not flood the
 log.
+
+### Metrics
+
+With `-metrics-addr 127.0.0.1:9090` the gateway serves Prometheus metrics at
+`/metrics` on that address. It is a separate listener on purpose: clients of
+the gateway cannot read it, and `/metrics` on the main port is still forwarded
+to the upstream like any other path.
+
+| Metric | Type | Labels |
+| ------ | ---- | ------ |
+| `promptgate_requests_total` | counter | `code`, `action` (`blocked`, `redacted`, `monitored`, `rejected`, `uninspected` or `none`) |
+| `promptgate_findings_total` | counter | `detector`, `mode` that applied to it |
+| `promptgate_upstream_errors_total` | counter | — |
+| `promptgate_request_duration_seconds` | histogram | — (includes streamed responses) |
+
+Label values come from fixed sets, never from request content, so a client
+cannot create new series. Health checks are not counted. A useful alert is
+the share of blocked requests:
+
+```promql
+sum(rate(promptgate_requests_total{action="blocked"}[5m]))
+  / sum(rate(promptgate_requests_total[5m]))
+```
 
 ## Limitations
 
