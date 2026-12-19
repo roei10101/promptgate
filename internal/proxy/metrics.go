@@ -1,0 +1,90 @@
+package proxy
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/roei10101/promptgate/internal/metrics"
+)
+
+// Metrics are the gateway's Prometheus metrics. A nil *Metrics records
+// nothing, so the gateway works the same without them.
+type Metrics struct {
+	requests       *metrics.CounterVec
+	findings       *metrics.CounterVec
+	upstreamErrors *metrics.CounterVec
+	duration       *metrics.HistogramVec
+}
+
+// NewMetrics registers the gateway's metrics in r.
+//
+// Label values come from small fixed sets (status codes, actions, detector
+// names), never from request data, so a client cannot blow up the number
+// of series.
+func NewMetrics(r *metrics.Registry) *Metrics {
+	return &Metrics{
+		requests: r.NewCounterVec("promptgate_requests_total",
+			"Requests handled, by response status code and the action the gateway took (none when it did not act).",
+			"code", "action"),
+		findings: r.NewCounterVec("promptgate_findings_total",
+			"Sensitive values found in request bodies, by detector and the mode that applied to it.",
+			"detector", "mode"),
+		upstreamErrors: r.NewCounterVec("promptgate_upstream_errors_total",
+			"Requests that failed because the upstream API could not be reached."),
+		duration: r.NewHistogramVec("promptgate_request_duration_seconds",
+			"Time from receiving a request to finishing its response, including streamed responses.",
+			metrics.DefaultDurationBuckets),
+	}
+}
+
+// actions the gateway reports in the ActionHeader; anything else is
+// reported as "none" so the label keeps a fixed set of values.
+var knownActions = map[string]bool{
+	"blocked": true, "redacted": true, "monitored": true, "rejected": true, "uninspected": true,
+}
+
+func (m *Metrics) observeRequest(status int, action string, elapsed time.Duration) {
+	if m == nil {
+		return
+	}
+	if !knownActions[action] {
+		action = "none"
+	}
+	m.requests.Inc(strconv.Itoa(status), action)
+	m.duration.Observe(elapsed.Seconds())
+}
+
+func (m *Metrics) observeFindings(violations []Violation, modeFor func(string) Mode) {
+	if m == nil {
+		return
+	}
+	for _, v := range violations {
+		m.findings.Inc(v.Detector, string(modeFor(v.Detector)))
+	}
+}
+
+func (m *Metrics) observeUpstreamError() {
+	if m == nil {
+		return
+	}
+	m.upstreamErrors.Inc()
+}
+
+// Handler serves the registry in the text exposition format. It is meant
+// for a separate listener (see -metrics-addr), not the proxied port, so
+// clients of the gateway cannot read it and no upstream path is shadowed.
+func Handler(r *metrics.Registry) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet && req.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", metrics.ContentType)
+		if req.Method == http.MethodHead {
+			return
+		}
+		_, _ = r.WriteTo(w)
+	})
+}

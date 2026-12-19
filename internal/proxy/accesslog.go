@@ -45,12 +45,14 @@ func (s *statusRecorder) Flush() {
 
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// logAccess writes one line per request once the response is complete.
+// logAccess writes one line per request once the response is complete, and
+// records the request in the metrics.
 //
 // The query string is left out on purpose: some clients put API keys in it.
 // Health checks are logged at debug level so frequent probes do not drown
 // the log at the default level.
 func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Time) {
+	elapsed := time.Since(start)
 	status := rec.status
 	if status == 0 {
 		// The handler returned without writing anything: net/http sends 200.
@@ -59,6 +61,10 @@ func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Tim
 	level := slog.LevelInfo
 	if r.URL.Path == HealthPath {
 		level = slog.LevelDebug
+	} else {
+		// Health probes are left out of the metrics too: they would skew
+		// the request rate and the latency histogram.
+		g.cfg.Metrics.observeRequest(status, rec.Header().Get(ActionHeader), elapsed)
 	}
 	g.cfg.Logger.LogAttrs(r.Context(), level, "request",
 		slog.String("request_id", RequestID(r.Context())),
@@ -66,6 +72,6 @@ func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Tim
 		slog.String("path", r.URL.Path),
 		slog.Int("status", status),
 		slog.Int64("bytes", rec.bytes),
-		slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
+		slog.Float64("duration_ms", float64(elapsed.Microseconds())/1000),
 	)
 }

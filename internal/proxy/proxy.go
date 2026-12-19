@@ -129,6 +129,8 @@ type Config struct {
 	MaxBodyBytes int64
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
+	// Metrics, when set, counts requests, findings and upstream errors.
+	Metrics *Metrics
 }
 
 type gateway struct {
@@ -183,6 +185,7 @@ func New(cfg Config) (http.Handler, error) {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			cfg.Logger.Error("upstream request failed", "request_id", RequestID(r.Context()),
 				"method", r.Method, "path", r.URL.Path, "error", err.Error())
+			cfg.Metrics.observeUpstreamError()
 			writeError(w, r, http.StatusBadGateway, "promptgate_upstream_error", "the upstream API could not be reached", nil)
 		},
 	}
@@ -271,6 +274,7 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	} else if len(violations) > 0 {
 		sortViolations(violations)
 		action, blocking := g.decide(violations)
+		g.cfg.Metrics.observeFindings(violations, g.modeFor)
 		g.cfg.Logger.Warn("sensitive data in request", "request_id", RequestID(r.Context()),
 			"action", string(action), "method", r.Method, "path", r.URL.Path,
 			"detectors", detectorNames(violations), "findings", len(violations))
