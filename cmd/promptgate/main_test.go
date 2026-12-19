@@ -2,10 +2,12 @@ package main
 
 import (
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/proxy"
@@ -157,5 +159,54 @@ func TestAllowFileSkipsCommentsAndBlankLines(t *testing.T) {
 	}
 	if findings := detect.Scan("key "+testKey, detectors(opts)); len(findings) != 0 {
 		t.Errorf("allow-listed key still reported: %+v", findings)
+	}
+}
+
+func TestMetricsAddrIsOffByDefault(t *testing.T) {
+	opts, err := parseOptions([]string{"-upstream", "https://api.example"}, env(nil), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.metricsAddr != "" {
+		t.Errorf("metricsAddr = %q, want metrics off by default", opts.metricsAddr)
+	}
+
+	opts, err = parseOptions(nil, env(map[string]string{
+		"PROMPTGATE_UPSTREAM":     "https://api.example",
+		"PROMPTGATE_METRICS_ADDR": "127.0.0.1:9090",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.metricsAddr != "127.0.0.1:9090" {
+		t.Errorf("metricsAddr = %q from the environment", opts.metricsAddr)
+	}
+}
+
+func TestRunStopsWhenTheMetricsListenerFails(t *testing.T) {
+	// Taking the port first makes the metrics listener fail; run must then
+	// shut the proxy listener down and return the error instead of serving
+	// without metrics.
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(t.Context(), []string{
+			"-upstream", "https://api.example",
+			"-listen", "127.0.0.1:0",
+			"-metrics-addr", taken.Addr().String(),
+		}, env(nil), io.Discard)
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "address already in use") {
+			t.Errorf("run returned %v, want address already in use", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run kept serving after the metrics listener failed")
 	}
 }

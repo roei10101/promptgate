@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/roei10101/promptgate/internal/detect"
+	"github.com/roei10101/promptgate/internal/metrics"
 	"github.com/roei10101/promptgate/internal/proxy"
 )
 
@@ -47,6 +48,7 @@ func realMain() int {
 // options is the validated command-line configuration.
 type options struct {
 	listen        string
+	metricsAddr   string
 	upstream      *url.URL
 	mode          proxy.Mode
 	detectorModes map[string]proxy.Mode
@@ -102,6 +104,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	fs.SetOutput(stderr)
 	listen := fs.String("listen", env("PROMPTGATE_LISTEN", "127.0.0.1:8080"),
 		"address to listen on (env PROMPTGATE_LISTEN)")
+	metricsAddr := fs.String("metrics-addr", env("PROMPTGATE_METRICS_ADDR", ""),
+		"address for a separate listener that serves Prometheus metrics at /metrics, e.g. 127.0.0.1:9090 (default: off) (env PROMPTGATE_METRICS_ADDR)")
 	upstream := fs.String("upstream", env("PROMPTGATE_UPSTREAM", ""),
 		"base URL of the LLM API to forward to, required (env PROMPTGATE_UPSTREAM)")
 	mode := fs.String("mode", env("PROMPTGATE_MODE", string(proxy.ModeBlock)),
@@ -126,7 +130,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		return options{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 
-	opts := options{listen: *listen, showVersion: *showVersion}
+	opts := options{listen: *listen, metricsAddr: *metricsAddr, showVersion: *showVersion}
 	if opts.showVersion {
 		return opts, nil
 	}
@@ -181,6 +185,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	}
 
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	var (
+		registry  *metrics.Registry
+		gwMetrics *proxy.Metrics
+	)
+	if opts.metricsAddr != "" {
+		registry = metrics.NewRegistry()
+		gwMetrics = proxy.NewMetrics(registry)
+	}
 	handler, err := proxy.New(proxy.Config{
 		Upstream:      opts.upstream,
 		Mode:          opts.mode,
@@ -190,6 +202,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		AllowedModels: opts.models,
 		MaxBodyBytes:  opts.maxBodyBytes,
 		Logger:        logger,
+		Metrics:       gwMetrics,
 	})
 	if err != nil {
 		return err
@@ -202,22 +215,40 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		// No WriteTimeout: streamed completions can legitimately run long.
 	}
 
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow), "allowed_models", opts.models)
-
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
+	servers := []*http.Server{srv}
+	if registry != nil {
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", proxy.Handler(registry))
+		servers = append(servers, &http.Server{
+			Addr:              opts.metricsAddr,
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+		})
 	}
 
-	logger.Info("shutting down")
+	errc := make(chan error, len(servers))
+	for _, s := range servers {
+		go func() { errc <- s.ListenAndServe() }()
+	}
+	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "metrics_addr", opts.metricsAddr)
+
+	var runErr error
+	select {
+	case runErr = <-errc:
+		// One listener failed (e.g. its address is taken): stop the other
+		// one too rather than run half-configured.
+	case <-ctx.Done():
+		logger.Info("shutting down")
+	}
+
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("graceful shutdown: %w", err)
+	for _, s := range servers {
+		if err := s.Shutdown(shutdownCtx); err != nil && runErr == nil {
+			runErr = fmt.Errorf("graceful shutdown: %w", err)
+		}
 	}
-	return nil
+	return runErr
 }
