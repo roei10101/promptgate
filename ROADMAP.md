@@ -23,7 +23,7 @@ revised as the design becomes clearer.
 - [x] PII detectors: e-mail addresses, phone numbers, payment card numbers with Luhn check
 - [x] Per-detector actions (e.g. block private keys, redact e-mail addresses)
 - [x] Allow-list for known-safe values (test keys, documentation examples)
-- [ ] Prompt-injection heuristics for tool results and retrieved documents
+- [x] Prompt-injection heuristics for tool results and retrieved documents
 - [x] Scan responses, including streamed (SSE) responses, for leaked system-prompt canaries
 - [x] Benchmarks for the detectors and the proxy hot path (`make bench`)
 

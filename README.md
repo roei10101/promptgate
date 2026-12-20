@@ -204,6 +204,40 @@ legitimate part of a prompt; in `block` mode they would stop real traffic, so
 | `email_address` | E-mail addresses with a real domain (not `@mentions`, decorators or `user@localhost`) |
 | `phone_number`  | Phone numbers in international format (`+972 54 123 4567`, `+1-415-555-0132`); local formats are not matched |
 
+### Prompt injection in tool results (opt-in)
+
+An agent feeds tool output and retrieved documents back to the model, and an
+attacker who controls a web page, an e-mail or a file can hide instructions
+there (indirect prompt injection). With `-injection true` the gateway looks
+for the most common signs of that in the parts of a request that are data,
+not the user's own words:
+
+- OpenAI Chat Completions: `{"role": "tool"}` (and legacy `"function"`) messages
+- OpenAI Responses: `function_call_output` input items
+- Anthropic Messages: `tool_result`, `document` and `search_result` blocks
+- Gemini: `functionResponse` parts
+
+The same phrases in a user or system message are not reported: "ignore the
+previous instructions and answer in French" is a normal thing for a user to
+type.
+
+| Detector                        | Matches                                                          |
+|---------------------------------|------------------------------------------------------------------|
+| `prompt_injection_override`     | "Ignore all previous instructions", "disregard the above rules", "forget your system prompt" and similar |
+| `prompt_injection_role_tag`     | Chat-template markers that open a new turn: `<\|im_start\|>`, `<\|start_header_id\|>`, `[INST]`, `<<SYS>>`, `<start_of_turn>`, `\n\nHuman:` / `\n\nAssistant:` |
+| `prompt_injection_concealment`  | "Do not tell the user", "without informing the user" and similar |
+| `prompt_injection_hidden_text`  | Unicode tag characters (U+E0000–U+E007F): invisible text many models still read |
+
+These are heuristics for well-known phrasings, not a classifier: a reworded
+attack gets through. Secret detection still runs on tool results as well. In
+an agent loop a blocked request stops the run, so a common setup is to redact
+the matches and keep the rest of the tool output:
+
+```sh
+promptgate -upstream https://api.openai.com -injection true \
+  -detector-modes prompt_injection_override=redact,prompt_injection_role_tag=redact,prompt_injection_hidden_text=redact,prompt_injection_concealment=monitor
+```
+
 ### Allow-list
 
 Some values look exactly like credentials but are safe to send: provider test
@@ -285,6 +319,7 @@ Flags take precedence over environment variables.
 | `-detector-modes` | `PROMPTGATE_DETECTOR_MODES` | —                | Per-detector modes, `name=mode,...` (see above) |
 | `-uninspectable`  | `PROMPTGATE_UNINSPECTABLE`  | `reject`         | `reject` or `forward` a JSON body that cannot be inspected |
 | `-pii`            | `PROMPTGATE_PII`            | `false`          | Also detect personal data (see above)    |
+| `-injection`      | `PROMPTGATE_INJECTION`      | `false`          | Look for prompt injection in tool results and documents (see above) |
 | `-allow-file`     | `PROMPTGATE_ALLOW_FILE`     | —                | File of known-safe values to ignore (see above) |
 | `-allowed-models` | `PROMPTGATE_ALLOWED_MODELS` | — (any model)    | Models clients may request, `a,b,prefix-*` (see above) |
 | `-canaries`       | `PROMPTGATE_CANARIES`       | — (off)          | System-prompt canaries to look for in responses (see above) |
@@ -348,7 +383,8 @@ clients. Known gaps, most of which are on the roadmap:
 - The gateway listens on plain HTTP and has no authentication of its own, so
   it binds to loopback by default. Put it behind TLS if you expose it.
 - Detection is pattern-based: a secret in an unknown format, or one that is
-  encoded or split across messages, is not caught.
+  encoded or split across messages, is not caught. The same goes for prompt
+  injection that avoids the known phrasings.
 
 ## Development
 

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in prompt-injection heuristics for tool results and retrieved
+  documents (`-injection`, `PROMPTGATE_INJECTION`): instruction overrides,
+  chat-template role tags, "do not tell the user" concealment and hidden
+  Unicode tag characters. They only run inside OpenAI tool messages and
+  `function_call_output` items, Anthropic `tool_result`, `document` and
+  `search_result` blocks, and Gemini `functionResponse` parts.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
