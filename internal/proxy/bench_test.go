@@ -61,7 +61,7 @@ func BenchmarkInspectJSON(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				if _, _, ok := inspectJSON(body, detectors, nil); !ok {
+				if _, _, ok := inspectJSON(body, detectors, nil, nil); !ok {
 					b.Fatal("body did not parse")
 				}
 			}

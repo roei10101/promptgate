@@ -115,6 +115,12 @@ type Config struct {
 	Uninspectable Uninspectable
 	// Detectors defaults to detect.Secrets().
 	Detectors []detect.Detector
+	// ToolResultDetectors run in addition to Detectors, but only on the
+	// tool results and documents inside a request (OpenAI tool messages,
+	// Anthropic tool_result and document blocks, Gemini functionResponse
+	// parts). It is meant for detect.Injection(), whose phrases are
+	// suspicious in data the model reads but normal in a user's prompt.
+	ToolResultDetectors []detect.Detector
 	// DetectorModes overrides Mode for individual detectors, keyed by
 	// detector name. A request is blocked if any of its findings is in
 	// block mode; otherwise findings in redact mode are redacted and the
@@ -169,7 +175,7 @@ func New(cfg Config) (http.Handler, error) {
 	if cfg.Detectors == nil {
 		cfg.Detectors = detect.Secrets()
 	}
-	if err := checkDetectorModes(cfg.DetectorModes, cfg.Detectors); err != nil {
+	if err := checkDetectorModes(cfg.DetectorModes, cfg.Detectors, cfg.ToolResultDetectors); err != nil {
 		return nil, err
 	}
 	for _, c := range cfg.Canaries {
@@ -296,7 +302,7 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	}
 
 	shouldRedact := func(detector string) bool { return g.modeFor(detector) == ModeRedact }
-	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors, shouldRedact)
+	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors, g.cfg.ToolResultDetectors, shouldRedact)
 	if !ok {
 		if g.uninspectable(w, r, http.StatusBadRequest, "body is not a single valid JSON document") {
 			return true
@@ -358,10 +364,12 @@ func (g *gateway) decide(violations []Violation) (action Mode, blocking []Violat
 
 // checkDetectorModes reports modes that are invalid or name a detector
 // that is not configured, which would otherwise be silently ignored.
-func checkDetectorModes(modes map[string]Mode, detectors []detect.Detector) error {
-	known := make(map[string]bool, len(detectors))
-	for _, d := range detectors {
-		known[d.Name()] = true
+func checkDetectorModes(modes map[string]Mode, sets ...[]detect.Detector) error {
+	known := make(map[string]bool)
+	for _, set := range sets {
+		for _, d := range set {
+			known[d.Name()] = true
+		}
 	}
 	for name, m := range modes {
 		if !known[name] {

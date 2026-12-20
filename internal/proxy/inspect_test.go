@@ -12,7 +12,7 @@ func TestInspectJSONRedactsOnlyAcceptedDetectors(t *testing.T) {
 	body := []byte(`{"a":"key ` + fakeAWS + `","b":"token ` + fakeGitHub + `"}`)
 	onlyAWS := func(d string) bool { return d == "aws_access_key_id" }
 
-	violations, redacted, ok := inspectJSON(body, detect.Secrets(), onlyAWS)
+	violations, redacted, ok := inspectJSON(body, detect.Secrets(), nil, onlyAWS)
 	if !ok {
 		t.Fatal("valid JSON reported as uninspectable")
 	}
@@ -33,7 +33,7 @@ func TestInspectJSONKeepsBodyWhenNothingIsRedacted(t *testing.T) {
 	body := []byte(`{ "z": 1, "a": "token ` + fakeGitHub + `" }`)
 	none := func(string) bool { return false }
 
-	violations, redacted, ok := inspectJSON(body, detect.Secrets(), none)
+	violations, redacted, ok := inspectJSON(body, detect.Secrets(), nil, none)
 	if !ok || len(violations) != 1 {
 		t.Fatalf("ok = %v, violations = %+v; want one violation", ok, violations)
 	}
