@@ -34,6 +34,9 @@ func TestParseOptionsDefaults(t *testing.T) {
 	if opts.pii {
 		t.Error("pii = true, want personal-data detection off by default")
 	}
+	if opts.canaries != nil || opts.canaryMode != proxy.CanaryBlock {
+		t.Errorf("canaries = %q, canary mode = %q, want none and block by default", opts.canaries, opts.canaryMode)
+	}
 	if opts.maxBodyBytes != proxy.DefaultMaxBodyBytes {
 		t.Errorf("maxBodyBytes = %d", opts.maxBodyBytes)
 	}
@@ -52,6 +55,8 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		"PROMPTGATE_PII":            "true",
 		"PROMPTGATE_DETECTOR_MODES": "private_key=block",
 		"PROMPTGATE_ALLOWED_MODELS": "llama3.1:8b,qwen2.5-*",
+		"PROMPTGATE_CANARIES":       "pg-canary-1a2b3c4d,pg-canary-5e6f7a8b",
+		"PROMPTGATE_CANARY_MODE":    "monitor",
 	})
 
 	opts, err := parseOptions(nil, environment, io.Discard)
@@ -61,7 +66,8 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 	if opts.upstream.Host != "localhost:11434" || opts.mode != proxy.ModeRedact ||
 		opts.listen != ":9000" || opts.maxBodyBytes != 2048 || opts.uninspectable != proxy.UninspectableForward ||
 		!opts.pii || opts.detectorModes["private_key"] != proxy.ModeBlock ||
-		strings.Join(opts.models, ",") != "llama3.1:8b,qwen2.5-*" {
+		strings.Join(opts.models, ",") != "llama3.1:8b,qwen2.5-*" ||
+		len(opts.canaries) != 2 || opts.canaryMode != proxy.CanaryMonitor {
 		t.Errorf("environment not applied: %+v", opts)
 	}
 
@@ -86,6 +92,8 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"want name=mode":          {"-upstream", "https://api.example", "-detector-modes", "jwt"},
 		"read allow-file":         {"-upstream", "https://api.example", "-allow-file", "does-not-exist.txt"},
 		"only allowed at the end": {"-upstream", "https://api.example", "-allowed-models", "gpt-*-mini"},
+		"is too short":            {"-upstream", "https://api.example", "-canaries", "abc"},
+		"unknown canary mode":     {"-upstream", "https://api.example", "-canary-mode", "redact"},
 	}
 	for want, args := range cases {
 		_, err := parseOptions(args, env(nil), io.Discard)

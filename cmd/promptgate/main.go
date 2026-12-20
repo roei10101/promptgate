@@ -56,6 +56,8 @@ type options struct {
 	pii           bool
 	allow         []string
 	models        []string
+	canaries      []string
+	canaryMode    proxy.CanaryMode
 	maxBodyBytes  int64
 	showVersion   bool
 }
@@ -122,6 +124,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"file of known-safe values (test keys, documentation examples), one per line, that are never reported (env PROMPTGATE_ALLOW_FILE)")
 	allowedModels := fs.String("allowed-models", env("PROMPTGATE_ALLOWED_MODELS", ""),
 		"comma-separated models clients may request; an entry ending in * is a prefix (default: any model) (env PROMPTGATE_ALLOWED_MODELS)")
+	canaries := fs.String("canaries", env("PROMPTGATE_CANARIES", ""),
+		"comma-separated system-prompt canaries to look for in responses, streamed ones included (default: responses are not scanned) (env PROMPTGATE_CANARIES)")
+	canaryMode := fs.String("canary-mode", env("PROMPTGATE_CANARY_MODE", string(proxy.CanaryBlock)),
+		"what to do with a response that contains a canary: block or monitor (env PROMPTGATE_CANARY_MODE)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -167,6 +173,12 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if opts.models, err = proxy.ParseAllowedModels(*allowedModels); err != nil {
 		return options{}, err
 	}
+	if opts.canaries, err = proxy.ParseCanaries(*canaries); err != nil {
+		return options{}, err
+	}
+	if opts.canaryMode, err = proxy.ParseCanaryMode(*canaryMode); err != nil {
+		return options{}, err
+	}
 	opts.maxBodyBytes, err = strconv.ParseInt(*maxBody, 10, 64)
 	if err != nil || opts.maxBodyBytes <= 0 {
 		return options{}, fmt.Errorf("invalid max-body-bytes %q: want a positive integer", *maxBody)
@@ -200,6 +212,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		Uninspectable: opts.uninspectable,
 		Detectors:     detectors(opts),
 		AllowedModels: opts.models,
+		Canaries:      opts.canaries,
+		CanaryMode:    opts.canaryMode,
 		MaxBodyBytes:  opts.maxBodyBytes,
 		Logger:        logger,
 		Metrics:       gwMetrics,
@@ -232,7 +246,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		go func() { errc <- s.ListenAndServe() }()
 	}
 	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "metrics_addr", opts.metricsAddr)
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr)
 
 	var runErr error
 	select {
