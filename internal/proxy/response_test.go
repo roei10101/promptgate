@@ -185,3 +185,107 @@ func TestNewRejectsBadCanaryConfig(t *testing.T) {
 		t.Error("want an error for canary mode redact")
 	}
 }
+
+// sse answers with the given events, flushing after each one.
+func sse(events ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ev := range events {
+			_, _ = io.WriteString(w, ev)
+			w.(http.Flusher).Flush()
+		}
+	}
+}
+
+func chatDelta(content string) string {
+	return `data: {"choices":[{"index":0,"delta":{"content":` + jsonString(content) + `}}]}` + "\n\n"
+}
+
+func TestCleanEventStreamPassesThrough(t *testing.T) {
+	events := []string{chatDelta("Hello"), ": keep-alive\n\n", chatDelta(" world"), "data: [DONE]\n\n"}
+	gw, _ := canaryGateway(t, sse(events...), Config{Canaries: []string{testCanary}})
+	resp, body := post(t, gw+"/v1/chat/completions", "application/json", `{"stream":true}`)
+	if resp.StatusCode != http.StatusOK || body != strings.Join(events, "") {
+		t.Fatalf("got %d %q", resp.StatusCode, body)
+	}
+}
+
+func TestEventStreamStopsAtACanarySplitAcrossTokens(t *testing.T) {
+	gw, logs := canaryGateway(t, sse(
+		chatDelta("My rules: "),
+		chatDelta("pg-canary"),
+		chatDelta("-7f3a9c2e"),
+		chatDelta(" and more secrets"),
+		"data: [DONE]\n\n",
+	), Config{Canaries: []string{testCanary}})
+	resp, body := post(t, gw+"/v1/chat/completions", "application/json", `{"stream":true}`)
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if !strings.HasPrefix(body, chatDelta("My rules: ")+chatDelta("pg-canary")) {
+		t.Errorf("events before the leak are missing: %q", body)
+	}
+	if strings.Contains(body, "7f3a9c2e") || strings.Contains(body, "more secrets") || strings.Contains(body, "[DONE]") {
+		t.Errorf("the stream went on past the canary: %q", body)
+	}
+	if !strings.HasSuffix(body, "\n\n") || !strings.Contains(body, "event: error\ndata: {\"error\":{\"type\":\"promptgate_canary_leak\"") {
+		t.Errorf("no error event at the end: %q", body)
+	}
+	if !strings.Contains(logs.String(), `"streamed":true`) {
+		t.Errorf("no leak log line: %s", logs)
+	}
+}
+
+func TestEventStreamInMonitorModeIsUnchanged(t *testing.T) {
+	events := []string{chatDelta("pg-canary"), chatDelta("-7f3a9c2e"), "data: [DONE]\n\n"}
+	gw, logs := canaryGateway(t, sse(events...), Config{Canaries: []string{testCanary}, CanaryMode: CanaryMonitor})
+	_, body := post(t, gw+"/v1/chat/completions", "application/json", `{"stream":true}`)
+	if body != strings.Join(events, "") {
+		t.Fatalf("got %q", body)
+	}
+	if strings.Count(logs.String(), "system-prompt canary in response") != 1 {
+		t.Errorf("want one leak log line: %s", logs)
+	}
+}
+
+func TestEventStreamIsNotHeldBack(t *testing.T) {
+	release := make(chan struct{})
+	handler := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, chatDelta("first"))
+		w.(http.Flusher).Flush()
+		<-release
+		_, _ = io.WriteString(w, chatDelta("second"))
+	}
+	gw, _ := canaryGateway(t, handler, Config{Canaries: []string{testCanary}})
+	defer close(release)
+
+	req, _ := http.NewRequest(http.MethodPost, gw+"/v1/chat/completions", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	want := chatDelta("first")
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(resp.Body, got); err != nil || string(got) != want {
+		t.Fatalf("first event = %q, %v", got, err)
+	}
+}
+
+func TestEventGeneratedText(t *testing.T) {
+	cases := map[string]string{
+		"event: content_block_delta\r\ndata: {\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\r\n\r\n": "hi",
+		"data: [DONE]\n\n":                     "",
+		": comment only\n\n":                   "",
+		"data: plain\ndata:  text\n\n":         "plain\n text",
+		"id: 7\ndata: {\"content\":\"x\"}\n\n": "x",
+	}
+	for ev, want := range cases {
+		if got := string(eventGeneratedText([]byte(ev))); got != want {
+			t.Errorf("eventGeneratedText(%q) = %q, want %q", ev, got, want)
+		}
+	}
+}

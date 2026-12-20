@@ -53,7 +53,7 @@ func (g *gateway) scanResponse(resp *http.Response) error {
 		return nil
 	}
 	if isEventStream(resp.Header.Get("Content-Type")) {
-		// Streamed responses are not scanned yet.
+		resp.Body = g.newEventGuard(resp)
 		return nil
 	}
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
@@ -166,6 +166,133 @@ func (l *leakGuard) Read(p []byte) (int, error) {
 }
 
 func (l *leakGuard) Close() error { return l.src.Close() }
+
+// eventGuard scans a server-sent event stream one event at a time. The
+// generated text of each event is fed to the matcher, so a canary spread
+// over many token events is still found. Every event is passed on whole as
+// soon as it is complete, which does not delay a stream that the upstream
+// flushes per event.
+//
+// In block mode the event that completes a canary is replaced with an
+// "error" event and the stream ends there. Events before it, which may
+// hold the start of the canary, have already been sent.
+type eventGuard struct {
+	src     io.ReadCloser
+	m       *canaryMatcher
+	block   bool
+	onLeak  func()
+	errorEv []byte
+
+	chunk   []byte
+	pending []byte // bytes read but not yet a whole line
+	event   []byte // lines of the event being assembled
+	out     []byte // whole events ready for the client
+	err     error  // returned once out is drained
+	leaked  bool
+}
+
+func (g *gateway) newEventGuard(resp *http.Response) *eventGuard {
+	ctx := resp.Request.Context()
+	data, _ := json.Marshal(map[string]any{
+		"type": "error",
+		"error": errorDetail{
+			Type:      "promptgate_canary_leak",
+			Message:   "stream stopped: it contains a system-prompt canary",
+			RequestID: RequestID(ctx),
+		},
+	})
+	return &eventGuard{
+		src:     resp.Body,
+		m:       newCanaryMatcher(g.cfg.Canaries),
+		block:   g.cfg.CanaryMode == CanaryBlock,
+		onLeak:  func() { g.logCanaryLeak(resp, true) },
+		errorEv: []byte("event: error\ndata: " + string(data) + "\n\n"),
+		chunk:   make([]byte, 32<<10),
+	}
+}
+
+func (e *eventGuard) Read(p []byte) (int, error) {
+	for len(e.out) == 0 {
+		if e.err != nil {
+			return 0, e.err
+		}
+		n, err := e.src.Read(e.chunk)
+		e.pending = append(e.pending, e.chunk[:n]...)
+		e.splitEvents()
+		if err != nil && e.err == nil {
+			// Pass on an unterminated last event as it is.
+			e.emit(append(e.event, e.pending...))
+			e.event, e.pending = nil, nil
+			e.err = err
+		}
+	}
+	n := copy(p, e.out)
+	e.out = e.out[n:]
+	return n, nil
+}
+
+func (e *eventGuard) Close() error { return e.src.Close() }
+
+// splitEvents moves every whole line from pending into the current event,
+// and emits the event at the blank line that ends it.
+func (e *eventGuard) splitEvents() {
+	for e.err == nil {
+		i := bytes.IndexByte(e.pending, '\n')
+		if i < 0 {
+			return
+		}
+		line := e.pending[:i+1]
+		e.pending = e.pending[i+1:]
+		e.event = append(e.event, line...)
+		if len(bytes.TrimRight(line, "\r\n")) == 0 {
+			e.emit(e.event)
+			e.event = nil
+		}
+	}
+}
+
+func (e *eventGuard) emit(ev []byte) {
+	if len(ev) == 0 {
+		return
+	}
+	if !e.leaked && e.m.feed(eventGeneratedText(ev)) {
+		e.leaked = true
+		e.onLeak()
+		if e.block {
+			e.out = append(e.out, e.errorEv...)
+			e.err = io.EOF
+			return
+		}
+	}
+	e.out = append(e.out, ev...)
+}
+
+// eventGeneratedText returns the generated text in one server-sent event:
+// the text fields of its JSON data (see eventText), or the data itself when
+// it is not JSON.
+func eventGeneratedText(ev []byte) []byte {
+	var data []byte
+	lines := 0
+	for _, line := range bytes.Split(ev, []byte("\n")) {
+		line = bytes.TrimRight(line, "\r")
+		value, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
+		}
+		if lines > 0 {
+			data = append(data, '\n')
+		}
+		data = append(data, bytes.TrimPrefix(value, []byte(" "))...)
+		lines++
+	}
+	if len(data) == 0 || string(data) == "[DONE]" {
+		return nil
+	}
+	if text, ok := eventText(data); ok {
+		return text
+	}
+	return data
+}
 
 // isEventStream reports whether a Content-Type names server-sent events.
 func isEventStream(contentType string) bool {
