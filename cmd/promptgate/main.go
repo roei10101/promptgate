@@ -54,6 +54,7 @@ type options struct {
 	detectorModes map[string]proxy.Mode
 	uninspectable proxy.Uninspectable
 	pii           bool
+	injection     bool
 	allow         []string
 	models        []string
 	canaries      []string
@@ -71,6 +72,15 @@ func detectors(opts options) []detect.Detector {
 		ds = append(ds, detect.PII()...)
 	}
 	return detect.AllowList(ds, opts.allow)
+}
+
+// toolResultDetectors returns the detectors that only run on tool results
+// and documents: the prompt-injection heuristics when -injection is set.
+func toolResultDetectors(opts options) []detect.Detector {
+	if !opts.injection {
+		return nil
+	}
+	return detect.Injection()
 }
 
 // readAllowList reads known-safe values from path, one per line. Surrounding
@@ -120,6 +130,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"largest request body to accept, in bytes (env PROMPTGATE_MAX_BODY_BYTES)")
 	pii := fs.String("pii", env("PROMPTGATE_PII", "false"),
 		"also detect personal data (card numbers, e-mail addresses, international phone numbers): true or false (env PROMPTGATE_PII)")
+	injection := fs.String("injection", env("PROMPTGATE_INJECTION", "false"),
+		"also look for prompt injection (instruction overrides, chat role tags, concealment, hidden Unicode) in tool results and documents: true or false (env PROMPTGATE_INJECTION)")
 	allowFile := fs.String("allow-file", env("PROMPTGATE_ALLOW_FILE", ""),
 		"file of known-safe values (test keys, documentation examples), one per line, that are never reported (env PROMPTGATE_ALLOW_FILE)")
 	allowedModels := fs.String("allowed-models", env("PROMPTGATE_ALLOWED_MODELS", ""),
@@ -164,6 +176,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	}
 	if opts.pii, err = strconv.ParseBool(*pii); err != nil {
 		return options{}, fmt.Errorf("invalid pii %q: want true or false", *pii)
+	}
+	if opts.injection, err = strconv.ParseBool(*injection); err != nil {
+		return options{}, fmt.Errorf("invalid injection %q: want true or false", *injection)
 	}
 	if *allowFile != "" {
 		if opts.allow, err = readAllowList(*allowFile); err != nil {
@@ -217,6 +232,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		MaxBodyBytes:  opts.maxBodyBytes,
 		Logger:        logger,
 		Metrics:       gwMetrics,
+
+		ToolResultDetectors: toolResultDetectors(opts),
 	})
 	if err != nil {
 		return err
@@ -246,7 +263,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		go func() { errc <- s.ListenAndServe() }()
 	}
 	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr)
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr)
 
 	var runErr error
 	select {

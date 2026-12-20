@@ -34,6 +34,9 @@ func TestParseOptionsDefaults(t *testing.T) {
 	if opts.pii {
 		t.Error("pii = true, want personal-data detection off by default")
 	}
+	if opts.injection {
+		t.Error("injection = true, want prompt-injection detection off by default")
+	}
 	if opts.canaries != nil || opts.canaryMode != proxy.CanaryBlock {
 		t.Errorf("canaries = %q, canary mode = %q, want none and block by default", opts.canaries, opts.canaryMode)
 	}
@@ -53,6 +56,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 		"PROMPTGATE_MAX_BODY_BYTES": "2048",
 		"PROMPTGATE_UNINSPECTABLE":  "forward",
 		"PROMPTGATE_PII":            "true",
+		"PROMPTGATE_INJECTION":      "true",
 		"PROMPTGATE_DETECTOR_MODES": "private_key=block",
 		"PROMPTGATE_ALLOWED_MODELS": "llama3.1:8b,qwen2.5-*",
 		"PROMPTGATE_CANARIES":       "pg-canary-1a2b3c4d,pg-canary-5e6f7a8b",
@@ -65,7 +69,7 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 	}
 	if opts.upstream.Host != "localhost:11434" || opts.mode != proxy.ModeRedact ||
 		opts.listen != ":9000" || opts.maxBodyBytes != 2048 || opts.uninspectable != proxy.UninspectableForward ||
-		!opts.pii || opts.detectorModes["private_key"] != proxy.ModeBlock ||
+		!opts.pii || !opts.injection || opts.detectorModes["private_key"] != proxy.ModeBlock ||
 		strings.Join(opts.models, ",") != "llama3.1:8b,qwen2.5-*" ||
 		len(opts.canaries) != 2 || opts.canaryMode != proxy.CanaryMonitor {
 		t.Errorf("environment not applied: %+v", opts)
@@ -87,6 +91,7 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"unknown mode":            {"-upstream", "https://api.example", "-mode", "shrug"},
 		"unknown policy":          {"-upstream", "https://api.example", "-uninspectable", "ignore"},
 		"invalid pii":             {"-upstream", "https://api.example", "-pii", "sometimes"},
+		"invalid injection":       {"-upstream", "https://api.example", "-injection", "maybe"},
 		"invalid max-body-bytes":  {"-upstream", "https://api.example", "-max-body-bytes", "-1"},
 		"unexpected argument":     {"-upstream", "https://api.example", "serve"},
 		"want name=mode":          {"-upstream", "https://api.example", "-detector-modes", "jwt"},
@@ -136,6 +141,30 @@ func TestDetectorsIncludePIIOnlyWhenEnabled(t *testing.T) {
 		if !has(on, name) {
 			t.Errorf("-pii does not enable %s", name)
 		}
+	}
+}
+
+func TestInjectionDetectorsOnlyWithFlag(t *testing.T) {
+	if ds := toolResultDetectors(options{}); ds != nil {
+		t.Errorf("tool-result detectors enabled without -injection: %d", len(ds))
+	}
+	ds := toolResultDetectors(options{injection: true})
+	names := make(map[string]bool, len(ds))
+	for _, d := range ds {
+		names[d.Name()] = true
+	}
+	for _, name := range []string{"prompt_injection_override", "prompt_injection_role_tag",
+		"prompt_injection_concealment", "prompt_injection_hidden_text"} {
+		if !names[name] {
+			t.Errorf("-injection does not enable %s", name)
+		}
+	}
+
+	// A per-detector mode may name them once the flag is on.
+	err := run(t.Context(), []string{"-upstream", "https://api.example", "-injection", "true",
+		"-detector-modes", "prompt_injection_role_tag=monitor", "-listen", "bad-address"}, env(nil), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "bad-address") {
+		t.Errorf("error = %v, want the gateway to get as far as listening", err)
 	}
 }
 
