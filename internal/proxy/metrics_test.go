@@ -133,3 +133,17 @@ func TestNilMetricsRecordNothing(_ *testing.T) {
 	m.observeFindings([]Violation{{Detector: "x"}}, func(string) Mode { return ModeBlock })
 	m.observeUpstreamError()
 }
+
+func TestMetricsCountCanaryLeaks(t *testing.T) {
+	reg := metrics.NewRegistry()
+	gw, _ := canaryGateway(t, sse(chatDelta("pg-canary"), chatDelta("-7f3a9c2e")), Config{
+		Canaries: []string{testCanary},
+		Metrics:  NewMetrics(reg),
+	})
+	post(t, gw+"/v1/chat/completions", "application/json", `{"stream":true}`)
+
+	want := `promptgate_canary_leaks_total{mode="block",streamed="true"} 1`
+	if out := scrape(t, reg); !strings.Contains(out, want) {
+		t.Fatalf("missing %q in:\n%s", want, out)
+	}
+}

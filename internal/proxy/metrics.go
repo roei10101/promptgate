@@ -14,6 +14,7 @@ type Metrics struct {
 	requests       *metrics.CounterVec
 	findings       *metrics.CounterVec
 	upstreamErrors *metrics.CounterVec
+	canaryLeaks    *metrics.CounterVec
 	duration       *metrics.HistogramVec
 }
 
@@ -32,6 +33,9 @@ func NewMetrics(r *metrics.Registry) *Metrics {
 			"detector", "mode"),
 		upstreamErrors: r.NewCounterVec("promptgate_upstream_errors_total",
 			"Requests that failed because the upstream API could not be reached."),
+		canaryLeaks: r.NewCounterVec("promptgate_canary_leaks_total",
+			"Responses that contained a system-prompt canary, by canary mode and whether the response was streamed.",
+			"mode", "streamed"),
 		duration: r.NewHistogramVec("promptgate_request_duration_seconds",
 			"Time from receiving a request to finishing its response, including streamed responses.",
 			metrics.DefaultDurationBuckets),
@@ -69,6 +73,13 @@ func (m *Metrics) observeUpstreamError() {
 		return
 	}
 	m.upstreamErrors.Inc()
+}
+
+func (m *Metrics) observeCanaryLeak(mode CanaryMode, streamed bool) {
+	if m == nil {
+		return
+	}
+	m.canaryLeaks.Inc(string(mode), strconv.FormatBool(streamed))
 }
 
 // Handler serves the registry in the text exposition format. It is meant

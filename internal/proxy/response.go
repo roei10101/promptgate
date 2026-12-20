@@ -107,6 +107,7 @@ func (g *gateway) logCanaryLeak(resp *http.Response, streamed bool) {
 	g.cfg.Logger.Warn("system-prompt canary in response", "request_id", RequestID(r.Context()),
 		"action", string(g.cfg.CanaryMode), "method", r.Method, "path", r.URL.Path,
 		"status", resp.StatusCode, "streamed", streamed)
+	g.cfg.Metrics.observeCanaryLeak(g.cfg.CanaryMode, streamed)
 }
 
 // withholdResponse replaces an upstream response, before anything of it is
