@@ -125,7 +125,15 @@ type Config struct {
 	// for any other model are rejected before they reach the upstream.
 	// Requests without a model field are not affected.
 	AllowedModels []string
-	// MaxBodyBytes defaults to DefaultMaxBodyBytes.
+	// Canaries, when non-empty, are searched for in upstream responses (see
+	// ParseCanaries); a response that contains one is handled according to
+	// CanaryMode. The gateway then stops asking the upstream for compressed
+	// responses, so that it can read them.
+	Canaries []string
+	// CanaryMode defaults to CanaryBlock.
+	CanaryMode CanaryMode
+	// MaxBodyBytes defaults to DefaultMaxBodyBytes. It also bounds how much
+	// of a response is held back while it is scanned for canaries.
 	MaxBodyBytes int64
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
@@ -164,6 +172,17 @@ func New(cfg Config) (http.Handler, error) {
 	if err := checkDetectorModes(cfg.DetectorModes, cfg.Detectors); err != nil {
 		return nil, err
 	}
+	for _, c := range cfg.Canaries {
+		if err := checkCanary(c); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.CanaryMode == "" {
+		cfg.CanaryMode = CanaryBlock
+	}
+	if _, err := ParseCanaryMode(string(cfg.CanaryMode)); err != nil {
+		return nil, err
+	}
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = DefaultMaxBodyBytes
 	}
@@ -178,6 +197,11 @@ func New(cfg Config) (http.Handler, error) {
 		// is not disclosed to a third-party API.
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(cfg.Upstream)
+			if len(cfg.Canaries) > 0 {
+				// Without an Accept-Encoding of ours, the transport asks for
+				// gzip itself and hands back the decompressed body.
+				pr.Out.Header.Del("Accept-Encoding")
+			}
 		},
 		// Flush every write so streamed (server-sent event) completions
 		// reach the client token by token.
@@ -188,6 +212,9 @@ func New(cfg Config) (http.Handler, error) {
 			cfg.Metrics.observeUpstreamError()
 			writeError(w, r, http.StatusBadGateway, "promptgate_upstream_error", "the upstream API could not be reached", nil)
 		},
+	}
+	if len(cfg.Canaries) > 0 {
+		g.proxy.ModifyResponse = g.scanResponse
 	}
 	return g, nil
 }
@@ -210,6 +237,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if done := g.inspect(w, r); done {
 			return
 		}
+	}
+	if len(g.cfg.Canaries) > 0 {
+		r = withResponseHeader(r, w.Header())
 	}
 	g.proxy.ServeHTTP(w, r)
 }
