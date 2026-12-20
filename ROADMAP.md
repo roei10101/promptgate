@@ -24,7 +24,7 @@ revised as the design becomes clearer.
 - [x] Per-detector actions (e.g. block private keys, redact e-mail addresses)
 - [x] Allow-list for known-safe values (test keys, documentation examples)
 - [ ] Prompt-injection heuristics for tool results and retrieved documents
-- [ ] Scan responses, including streamed (SSE) responses, for leaked system-prompt canaries
+- [x] Scan responses, including streamed (SSE) responses, for leaked system-prompt canaries
 - [x] Benchmarks for the detectors and the proxy hot path (`make bench`)
 
 ## Milestone 3 — Policy and configuration

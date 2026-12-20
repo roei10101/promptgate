@@ -241,6 +241,38 @@ the common chat and completion APIs) and answers anything else with
 or forwarded. Requests without a `model` field, such as file uploads, pass
 through. APIs that put the model in the URL path are not covered.
 
+### System-prompt canaries in responses
+
+A canary is a random marker you put in your system prompt, e.g.
+`pg-canary-7f3a9c2e`. A model has no reason to repeat it, so a response that
+contains it means the model is giving away its instructions, typically
+because a prompt injection asked it to. Pass the canaries you use with
+`-canaries` and the gateway scans upstream responses for them:
+
+```sh
+promptgate -upstream https://api.openai.com -canaries 'pg-canary-7f3a9c2e,pg-canary-0b51d4aa'
+```
+
+- **Plain responses** up to `-max-body-bytes` are read in full and, on a
+  match, replaced with `502` and `"type": "promptgate_canary_leak"`. Larger
+  ones are scanned as they pass through and the connection is cut at the
+  read that completes the canary.
+- **Streamed (`text/event-stream`) responses** are handled event by event.
+  The generated text of each event (`content`, `text` and `delta` fields, and
+  tool-call `arguments`, as used by the OpenAI, Anthropic and Gemini APIs)
+  is joined, so a canary split across many token events is still found.
+  Events are passed on as soon as they are complete. The event that would
+  complete the canary is replaced with an `event: error` whose data has the
+  `{"type":"error","error":{...}}` shape SDKs raise on, and the stream ends.
+  The events before it may already carry the start of the canary.
+
+`-canary-mode monitor` only logs the leak (`system-prompt canary in
+response`) and counts it. Canaries must be at least 8 characters of ASCII
+letters, digits, `-`, `_`, `.` or `:`: those are never escaped in JSON, so
+they can be matched as written. With canaries set, the gateway asks the
+upstream for gzip itself and decodes it; a response in any other encoding
+follows `-uninspectable`.
+
 ## Configuration
 
 Flags take precedence over environment variables.
@@ -255,7 +287,9 @@ Flags take precedence over environment variables.
 | `-pii`            | `PROMPTGATE_PII`            | `false`          | Also detect personal data (see above)    |
 | `-allow-file`     | `PROMPTGATE_ALLOW_FILE`     | —                | File of known-safe values to ignore (see above) |
 | `-allowed-models` | `PROMPTGATE_ALLOWED_MODELS` | — (any model)    | Models clients may request, `a,b,prefix-*` (see above) |
-| `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`) |
+| `-canaries`       | `PROMPTGATE_CANARIES`       | — (off)          | System-prompt canaries to look for in responses (see above) |
+| `-canary-mode`    | `PROMPTGATE_CANARY_MODE`    | `block`          | `block` or `monitor` a response that leaks a canary |
+| `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`); also how much of a response is held for the canary scan |
 | `-metrics-addr`   | `PROMPTGATE_METRICS_ADDR`   | — (off)          | Separate listener for Prometheus metrics (see below) |
 | `-version`        |                             |                  | Print the version and exit               |
 
@@ -286,6 +320,7 @@ to the upstream like any other path.
 | `promptgate_requests_total` | counter | `code`, `action` (`blocked`, `redacted`, `monitored`, `rejected`, `uninspected` or `none`) |
 | `promptgate_findings_total` | counter | `detector`, `mode` that applied to it |
 | `promptgate_upstream_errors_total` | counter | — |
+| `promptgate_canary_leaks_total` | counter | `mode`, `streamed` |
 | `promptgate_request_duration_seconds` | histogram | — (includes streamed responses) |
 
 Label values come from fixed sets, never from request content, so a client
@@ -307,7 +342,8 @@ clients. Known gaps, most of which are on the roadmap:
   `text/plain` is not inspected (most LLM APIs reject such requests).
 - Compressed bodies are only decompressed for gzip; other encodings are
   rejected by default (see `-uninspectable`).
-- Only request bodies are scanned — not headers, URLs or responses.
+- Only request bodies are scanned for secrets — not headers, URLs or
+  responses. Responses are only searched for the canaries you configure.
 - JSON object keys are not scanned, only string values.
 - The gateway listens on plain HTTP and has no authentication of its own, so
   it binds to loopback by default. Put it behind TLS if you expose it.

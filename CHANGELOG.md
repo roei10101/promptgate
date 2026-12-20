@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`PROMPTGATE_METRICS_ADDR`, off by default): requests by status and
   action, findings by detector and mode, upstream errors and a request
   duration histogram. No third-party dependencies.
+- System-prompt canary detection in responses with `-canaries`
+  (`PROMPTGATE_CANARIES`) and `-canary-mode` (`block` or `monitor`).
+  Plain responses that leak a canary are replaced with `502`
+  `promptgate_canary_leak`; streamed (SSE) responses are scanned event by
+  event, so a canary split across tokens is caught, and end with an
+  `error` event. Leaks are counted in `promptgate_canary_leaks_total`.
 
 ### Changed
 
