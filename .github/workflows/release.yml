@@ -1,22 +1,30 @@
 name: Release
 
+# Runs when a release is published on GitHub. The release and its notes
+# already exist at that point; this job builds the binaries and attaches
+# them, together with a checksums file.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # create the GitHub release and upload assets
+      contents: write # upload release assets
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # GoReleaser builds the changelog from history
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:

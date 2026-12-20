@@ -1,4 +1,4 @@
-# GoReleaser configuration: builds release archives when a v* tag is pushed.
+# GoReleaser configuration: builds release archives when a release is published.
 # Check locally with `goreleaser check` and `goreleaser release --snapshot --clean`.
 version: 2
 
@@ -38,25 +38,14 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+# Release notes are written by hand from CHANGELOG.md when the release is
+# published; GoReleaser only attaches the archives and checksums to it.
 changelog:
-  use: github
-  sort: asc
-  filters:
-    exclude:
-      - "^chore\\(deps\\)"
-  groups:
-    - title: Features
-      regexp: '^feat'
-      order: 0
-    - title: Fixes
-      regexp: '^fix'
-      order: 1
-    - title: Other changes
-      order: 999
+  disable: true
 
 release:
   github:
     owner: roei10101
     name: promptgate
-  draft: false
+  mode: keep-existing
   prerelease: auto
