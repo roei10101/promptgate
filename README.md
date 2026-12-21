@@ -453,9 +453,10 @@ Content-Security-Policy; nothing typed into the page is sent anywhere.
 Test fixtures build fake credentials at run time, so the repository never
 contains a credential-shaped string.
 
-Releases are cut by pushing a `v*` tag: the [release workflow](.github/workflows/release.yml)
-runs the tests and then [GoReleaser](.goreleaser.yaml), which publishes the
-archives, `checksums.txt` and a changelog. `goreleaser release --snapshot --clean`
+Publishing a GitHub release runs the
+[release workflow](.github/workflows/release.yml), which uses
+[GoReleaser](.goreleaser.yaml) to attach the archives and `checksums.txt` and
+leaves the release notes as written. `goreleaser release --snapshot --clean`
 builds the same archives locally without publishing.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and commit style, and
