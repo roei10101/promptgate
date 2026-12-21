@@ -212,6 +212,35 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 	}
 }
 
+func TestCheckConfig(t *testing.T) {
+	var out strings.Builder
+	path := writeConfig(t, `{"upstream": "https://user:hunter2@api.example", "mode": "redact"}`)
+	if err := run(t.Context(), []string{"check-config", "-config", path}, env(nil), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "configuration is valid") || !strings.Contains(out.String(), "mode redact") {
+		t.Errorf("output = %q", out.String())
+	}
+	if strings.Contains(out.String(), "hunter2") {
+		t.Error("output contains the upstream password")
+	}
+}
+
+func TestCheckConfigReportsWhatWouldFailAtStartup(t *testing.T) {
+	cases := map[string]string{
+		"unknown mode":         `{"upstream": "https://api.example", "mode": "shrug"}`,
+		"email_address":        `{"upstream": "https://api.example", "detector_modes": {"email_address": "redact"}}`,
+		"invalid listen":       `{"upstream": "https://api.example", "listen": "localhost"}`,
+		"invalid metrics-addr": `{"upstream": "https://api.example", "metrics_addr": ":99999"}`,
+	}
+	for want, doc := range cases {
+		err := run(t.Context(), []string{"check-config", "-config", writeConfig(t, doc)}, env(nil), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want one containing %q", doc, err, want)
+		}
+	}
+}
+
 func TestVersionDoesNotNeedAnUpstream(t *testing.T) {
 	var out strings.Builder
 	if err := run(t.Context(), []string{"-version"}, env(nil), &out); err != nil {

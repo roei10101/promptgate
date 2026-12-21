@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -250,7 +251,69 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	return opts, nil
 }
 
+// newHandler builds the gateway handler for the options. gwMetrics may be
+// nil.
+func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics) (http.Handler, error) {
+	return proxy.New(proxy.Config{
+		Upstream:      opts.upstream,
+		Mode:          opts.mode,
+		DetectorModes: opts.detectorModes,
+		Uninspectable: opts.uninspectable,
+		Detectors:     detectors(opts),
+		AllowedModels: opts.models,
+		Canaries:      opts.canaries,
+		CanaryMode:    opts.canaryMode,
+		MaxBodyBytes:  opts.maxBodyBytes,
+		Logger:        logger,
+		Metrics:       gwMetrics,
+
+		ToolResultDetectors: toolResultDetectors(opts),
+	})
+}
+
+// checkConfig validates the settings the gateway would start with, from the
+// same flags, environment and file, without listening or contacting the
+// upstream.
+func checkConfig(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	opts, err := parseOptions(args, getenv, stderr)
+	if err != nil {
+		return err
+	}
+	if opts.showVersion {
+		return errors.New("check-config does not take -version")
+	}
+	if _, err = newHandler(opts, slog.New(slog.DiscardHandler), nil); err != nil {
+		return err
+	}
+	if err = checkAddr(ctx, "listen", opts.listen); err != nil {
+		return err
+	}
+	if opts.metricsAddr != "" {
+		if err = checkAddr(ctx, "metrics-addr", opts.metricsAddr); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(stderr, "configuration is valid: %s, mode %s\n", opts.upstream.Redacted(), opts.mode)
+	return err
+}
+
+// checkAddr reports whether addr has the host:port form a listener needs.
+// The host is not resolved: the check may run on another machine.
+func checkAddr(ctx context.Context, name, addr string) error {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", name, err)
+	}
+	if _, err := net.DefaultResolver.LookupPort(ctx, "tcp", port); err != nil {
+		return fmt.Errorf("invalid %s %q: %w", name, addr, err)
+	}
+	return nil
+}
+
 func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "check-config" {
+		return checkConfig(ctx, args[1:], getenv, stderr)
+	}
 	opts, err := parseOptions(args, getenv, stderr)
 	if err != nil {
 		return err
@@ -269,21 +332,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		registry = metrics.NewRegistry()
 		gwMetrics = proxy.NewMetrics(registry)
 	}
-	handler, err := proxy.New(proxy.Config{
-		Upstream:      opts.upstream,
-		Mode:          opts.mode,
-		DetectorModes: opts.detectorModes,
-		Uninspectable: opts.uninspectable,
-		Detectors:     detectors(opts),
-		AllowedModels: opts.models,
-		Canaries:      opts.canaries,
-		CanaryMode:    opts.canaryMode,
-		MaxBodyBytes:  opts.maxBodyBytes,
-		Logger:        logger,
-		Metrics:       gwMetrics,
-
-		ToolResultDetectors: toolResultDetectors(opts),
-	})
+	handler, err := newHandler(opts, logger, gwMetrics)
 	if err != nil {
 		return err
 	}
