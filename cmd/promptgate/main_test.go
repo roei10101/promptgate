@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"io"
 	"net"
 	"os"
@@ -81,6 +83,24 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 	}
 	if opts.mode != proxy.ModeMonitor {
 		t.Errorf("mode = %q, want the flag to override the environment", opts.mode)
+	}
+}
+
+// The help text prints defaults. Values from the environment must not show up
+// there: canaries are only useful while they stay out of logs and terminals.
+func TestHelpDoesNotPrintTheEnvironment(t *testing.T) {
+	var out strings.Builder
+	_, err := parseOptions([]string{"-h"}, env(map[string]string{
+		"PROMPTGATE_CANARIES": "pg-canary-1a2b3c4d",
+	}), &out)
+	if !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("error = %v, want flag.ErrHelp", err)
+	}
+	if !strings.Contains(out.String(), "-canaries") {
+		t.Fatalf("no usage printed: %q", out.String())
+	}
+	if strings.Contains(out.String(), "pg-canary-1a2b3c4d") {
+		t.Error("help output contains a canary from the environment")
 	}
 }
 

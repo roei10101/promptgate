@@ -102,43 +102,60 @@ func readAllowList(path string) ([]string, error) {
 	return values, nil
 }
 
+// envKey returns the environment variable behind a flag, e.g.
+// PROMPTGATE_MAX_BODY_BYTES for max-body-bytes.
+func envKey(name string) string {
+	return "PROMPTGATE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+}
+
+// applyFallbacks fills every flag that was not given on the command line
+// from its environment variable. An empty variable counts as unset.
+func applyFallbacks(fs *flag.FlagSet, getenv func(string) string) error {
+	given := map[string]bool{"version": true} // has no environment variable
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+
+	var err error
+	fs.VisitAll(func(f *flag.Flag) {
+		if given[f.Name] || err != nil {
+			return
+		}
+		if v := getenv(envKey(f.Name)); v != "" {
+			err = fs.Set(f.Name, v)
+		}
+	})
+	return err
+}
+
 // parseOptions reads flags, falling back to PROMPTGATE_* environment
 // variables and then to the built-in defaults.
 func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (options, error) {
-	env := func(key, fallback string) string {
-		if v := getenv(key); v != "" {
-			return v
-		}
-		return fallback
-	}
-
 	fs := flag.NewFlagSet("promptgate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	listen := fs.String("listen", env("PROMPTGATE_LISTEN", "127.0.0.1:8080"),
+	listen := fs.String("listen", "127.0.0.1:8080",
 		"address to listen on (env PROMPTGATE_LISTEN)")
-	metricsAddr := fs.String("metrics-addr", env("PROMPTGATE_METRICS_ADDR", ""),
+	metricsAddr := fs.String("metrics-addr", "",
 		"address for a separate listener that serves Prometheus metrics at /metrics, e.g. 127.0.0.1:9090 (default: off) (env PROMPTGATE_METRICS_ADDR)")
-	upstream := fs.String("upstream", env("PROMPTGATE_UPSTREAM", ""),
+	upstream := fs.String("upstream", "",
 		"base URL of the LLM API to forward to, required (env PROMPTGATE_UPSTREAM)")
-	mode := fs.String("mode", env("PROMPTGATE_MODE", string(proxy.ModeBlock)),
+	mode := fs.String("mode", string(proxy.ModeBlock),
 		"what to do with a request that contains a secret: block, redact or monitor (env PROMPTGATE_MODE)")
-	detectorModes := fs.String("detector-modes", env("PROMPTGATE_DETECTOR_MODES", ""),
+	detectorModes := fs.String("detector-modes", "",
 		"per-detector modes that override -mode, e.g. private_key=block,email_address=redact (env PROMPTGATE_DETECTOR_MODES)")
-	uninspectable := fs.String("uninspectable", env("PROMPTGATE_UNINSPECTABLE", string(proxy.UninspectableReject)),
+	uninspectable := fs.String("uninspectable", string(proxy.UninspectableReject),
 		"what to do with a JSON body that cannot be inspected (malformed, or compressed other than gzip): reject or forward (env PROMPTGATE_UNINSPECTABLE)")
-	maxBody := fs.String("max-body-bytes", env("PROMPTGATE_MAX_BODY_BYTES", strconv.Itoa(proxy.DefaultMaxBodyBytes)),
+	maxBody := fs.String("max-body-bytes", strconv.Itoa(proxy.DefaultMaxBodyBytes),
 		"largest request body to accept, in bytes (env PROMPTGATE_MAX_BODY_BYTES)")
-	pii := fs.String("pii", env("PROMPTGATE_PII", "false"),
+	pii := fs.String("pii", "false",
 		"also detect personal data (card numbers, e-mail addresses, international phone numbers): true or false (env PROMPTGATE_PII)")
-	injection := fs.String("injection", env("PROMPTGATE_INJECTION", "false"),
+	injection := fs.String("injection", "false",
 		"also look for prompt injection (instruction overrides, chat role tags, concealment, hidden Unicode) in tool results and documents: true or false (env PROMPTGATE_INJECTION)")
-	allowFile := fs.String("allow-file", env("PROMPTGATE_ALLOW_FILE", ""),
+	allowFile := fs.String("allow-file", "",
 		"file of known-safe values (test keys, documentation examples), one per line, that are never reported (env PROMPTGATE_ALLOW_FILE)")
-	allowedModels := fs.String("allowed-models", env("PROMPTGATE_ALLOWED_MODELS", ""),
+	allowedModels := fs.String("allowed-models", "",
 		"comma-separated models clients may request; an entry ending in * is a prefix (default: any model) (env PROMPTGATE_ALLOWED_MODELS)")
-	canaries := fs.String("canaries", env("PROMPTGATE_CANARIES", ""),
+	canaries := fs.String("canaries", "",
 		"comma-separated system-prompt canaries to look for in responses, streamed ones included (default: responses are not scanned) (env PROMPTGATE_CANARIES)")
-	canaryMode := fs.String("canary-mode", env("PROMPTGATE_CANARY_MODE", string(proxy.CanaryBlock)),
+	canaryMode := fs.String("canary-mode", string(proxy.CanaryBlock),
 		"what to do with a response that contains a canary: block or monitor (env PROMPTGATE_CANARY_MODE)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
@@ -146,6 +163,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	}
 	if fs.NArg() > 0 {
 		return options{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if err := applyFallbacks(fs, getenv); err != nil {
+		return options{}, err
 	}
 
 	opts := options{listen: *listen, metricsAddr: *metricsAddr, showVersion: *showVersion}
