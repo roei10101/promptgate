@@ -309,7 +309,8 @@ follows `-uninspectable`.
 
 ## Configuration
 
-Flags take precedence over environment variables.
+Settings come from flags, then environment variables, then the configuration
+file, then the defaults: the first one that is set wins.
 
 | Flag              | Environment variable        | Default          | Meaning                                  |
 |-------------------|-----------------------------|------------------|------------------------------------------|
@@ -326,7 +327,44 @@ Flags take precedence over environment variables.
 | `-canary-mode`    | `PROMPTGATE_CANARY_MODE`    | `block`          | `block` or `monitor` a response that leaks a canary |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`); also how much of a response is held for the canary scan |
 | `-metrics-addr`   | `PROMPTGATE_METRICS_ADDR`   | — (off)          | Separate listener for Prometheus metrics (see below) |
+| `-config`         | `PROMPTGATE_CONFIG`         | —                | JSON configuration file (see below)      |
 | `-version`        |                             |                  | Print the version and exit               |
+
+### Configuration file
+
+A policy with several detector modes is easier to review as a file than as a
+command line. `-config` reads a JSON object whose keys are the flag names with
+underscores; lists and per-detector modes are real JSON arrays and objects:
+
+```json
+{
+  "upstream": "https://api.openai.com",
+  "mode": "redact",
+  "detector_modes": { "private_key": "block", "email_address": "monitor" },
+  "pii": true,
+  "allow_file": "allow.txt",
+  "allowed_models": ["gpt-4o-mini", "mistral-large-*"]
+}
+```
+
+[`examples/promptgate.json`](examples/promptgate.json) sets every option. A
+relative `allow_file` is looked up next to the config file. Unknown keys,
+wrong types and an empty `allowed_models` list are errors, so a typo cannot
+quietly leave a policy off.
+
+`promptgate check-config` takes the same flags and environment, runs the
+startup checks and exits without listening or contacting the upstream, with
+status 1 if the gateway would refuse to start:
+
+```console
+$ promptgate check-config -config promptgate.json
+configuration is valid: https://api.openai.com, mode redact
+```
+
+The file is read once at startup; restart the gateway to apply a change. Keep
+it out of a public repository if it lists canaries.
+
+### Health check and logs
 
 `GET /healthz` is answered by the gateway itself.
 
@@ -399,9 +437,11 @@ Layout:
 
 ```
 cmd/promptgate     command-line entry point, flags, graceful shutdown
+internal/config    the JSON configuration file
 internal/detect    Detector interface, built-in secret detectors, redaction
 internal/proxy     the gateway handler: JSON inspection + reverse proxy
 web/playground     the detectors compiled to WebAssembly, with a static page
+examples           a configuration file that sets every option
 ```
 
 The playground runs the same `internal/detect` code in the browser, so what

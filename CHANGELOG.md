@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Unicode tag characters. They only run inside OpenAI tool messages and
   `function_call_output` items, Anthropic `tool_result`, `document` and
   `search_result` blocks, and Gemini `functionResponse` parts.
+- JSON configuration file with `-config` (`PROMPTGATE_CONFIG`). Flags and
+  environment variables override it; unknown keys are errors.
+- `promptgate check-config` runs the startup checks on the flags,
+  environment and configuration file and exits without listening.
+
+### Fixed
+
+- `-h` no longer prints values taken from `PROMPTGATE_*` environment
+  variables, which included the canaries.
 
 ## [0.3.0] - 2026-12-20
 
