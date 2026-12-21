@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/config"
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/metrics"
 	"github.com/roei10101/promptgate/internal/proxy"
@@ -47,6 +48,7 @@ func realMain() int {
 
 // options is the validated command-line configuration.
 type options struct {
+	configFile    string
 	listen        string
 	metricsAddr   string
 	upstream      *url.URL
@@ -108,29 +110,57 @@ func envKey(name string) string {
 	return "PROMPTGATE_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
-// applyFallbacks fills every flag that was not given on the command line
-// from its environment variable. An empty variable counts as unset.
-func applyFallbacks(fs *flag.FlagSet, getenv func(string) string) error {
-	given := map[string]bool{"version": true} // has no environment variable
-	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+// fillUnset sets every flag that has no value yet and for which lookup
+// returns one.
+func fillUnset(fs *flag.FlagSet, lookup func(name string) (string, bool)) error {
+	set := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
 	var err error
 	fs.VisitAll(func(f *flag.Flag) {
-		if given[f.Name] || err != nil {
+		if set[f.Name] || err != nil {
 			return
 		}
-		if v := getenv(envKey(f.Name)); v != "" {
+		if v, ok := lookup(f.Name); ok {
 			err = fs.Set(f.Name, v)
 		}
 	})
 	return err
 }
 
+// applyFallbacks fills the flags that were not given on the command line,
+// first from the environment and then from the configuration file. An empty
+// environment variable counts as unset.
+func applyFallbacks(fs *flag.FlagSet, getenv func(string) string) error {
+	err := fillUnset(fs, func(name string) (string, bool) {
+		v := getenv(envKey(name))
+		return v, v != ""
+	})
+	if err != nil {
+		return err
+	}
+	path := fs.Lookup("config").Value.String()
+	if path == "" {
+		return nil
+	}
+	values, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	return fillUnset(fs, func(name string) (string, bool) {
+		v, ok := values[name]
+		return v, ok
+	})
+}
+
 // parseOptions reads flags, falling back to PROMPTGATE_* environment
-// variables and then to the built-in defaults.
+// variables, then to the configuration file and then to the built-in
+// defaults.
 func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (options, error) {
 	fs := flag.NewFlagSet("promptgate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	configFile := fs.String("config", "",
+		"JSON configuration file; flags and environment variables override it (env PROMPTGATE_CONFIG)")
 	listen := fs.String("listen", "127.0.0.1:8080",
 		"address to listen on (env PROMPTGATE_LISTEN)")
 	metricsAddr := fs.String("metrics-addr", "",
@@ -164,17 +194,16 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if fs.NArg() > 0 {
 		return options{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
+	if *showVersion {
+		return options{showVersion: true}, nil
+	}
 	if err := applyFallbacks(fs, getenv); err != nil {
 		return options{}, err
 	}
 
-	opts := options{listen: *listen, metricsAddr: *metricsAddr, showVersion: *showVersion}
-	if opts.showVersion {
-		return opts, nil
-	}
-
+	opts := options{configFile: *configFile, listen: *listen, metricsAddr: *metricsAddr}
 	if *upstream == "" {
-		return options{}, errors.New("an upstream is required: pass -upstream or set PROMPTGATE_UPSTREAM")
+		return options{}, errors.New("an upstream is required: pass -upstream, set PROMPTGATE_UPSTREAM or put it in the config file")
 	}
 	u, err := url.Parse(*upstream)
 	if err != nil {
@@ -282,7 +311,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	for _, s := range servers {
 		go func() { errc <- s.ListenAndServe() }()
 	}
-	logger.Info("promptgate listening", "version", version, "listen", opts.listen,
+	logger.Info("promptgate listening", "version", version, "config", opts.configFile, "listen", opts.listen,
 		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr)
 
 	var runErr error

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/config"
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/proxy"
 )
@@ -83,6 +84,89 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 	}
 	if opts.mode != proxy.ModeMonitor {
 		t.Errorf("mode = %q, want the flag to override the environment", opts.mode)
+	}
+}
+
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "promptgate.json")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestConfigFilePrecedence(t *testing.T) {
+	path := writeConfig(t, `{
+		"upstream": "https://file.example",
+		"listen": ":7000",
+		"mode": "monitor",
+		"pii": true,
+		"metrics_addr": "127.0.0.1:9090",
+		"detector_modes": {"private_key": "block"}
+	}`)
+	opts, err := parseOptions([]string{"-listen", ":9000", "-metrics-addr", ""}, env(map[string]string{
+		"PROMPTGATE_CONFIG": path,
+		"PROMPTGATE_LISTEN": ":8000",
+		"PROMPTGATE_MODE":   "redact",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.listen != ":9000" {
+		t.Errorf("listen = %q, want the flag to win", opts.listen)
+	}
+	if opts.mode != proxy.ModeRedact {
+		t.Errorf("mode = %q, want the environment to override the file", opts.mode)
+	}
+	if opts.upstream.Host != "file.example" || !opts.pii || opts.detectorModes["private_key"] != proxy.ModeBlock {
+		t.Errorf("file settings not applied: %+v", opts)
+	}
+	if opts.metricsAddr != "" {
+		t.Errorf("metricsAddr = %q, want an empty flag to switch off what the file sets", opts.metricsAddr)
+	}
+	if opts.maxBodyBytes != proxy.DefaultMaxBodyBytes {
+		t.Errorf("maxBodyBytes = %d, want the default for a key the file leaves out", opts.maxBodyBytes)
+	}
+}
+
+func TestConfigFileValuesAreValidatedLikeFlags(t *testing.T) {
+	cases := map[string]string{
+		"unknown mode":           `{"upstream": "https://api.example", "mode": "shrug"}`,
+		"invalid upstream URL":   `{"upstream": "api.example"}`,
+		"invalid max-body-bytes": `{"upstream": "https://api.example", "max_body_bytes": 0}`,
+		"unknown field":          `{"upstrem": "https://api.example"}`,
+	}
+	for want, doc := range cases {
+		_, err := parseOptions([]string{"-config", writeConfig(t, doc)}, env(nil), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want one containing %q", doc, err, want)
+		}
+	}
+}
+
+// Every setting must be reachable from the file, so a flag added later
+// cannot be forgotten there.
+func TestExampleConfigCoversEveryFlag(t *testing.T) {
+	path := filepath.Join("..", "..", "examples", "promptgate.json")
+	if _, err := parseOptions([]string{"-config", path}, env(nil), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	values, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var usage strings.Builder
+	_, _ = parseOptions([]string{"-h"}, env(nil), &usage)
+	for _, line := range strings.Split(usage.String(), "\n") {
+		name, isFlag := strings.CutPrefix(line, "  -")
+		name, _, _ = strings.Cut(name, " ")
+		if !isFlag || name == "config" || name == "version" {
+			continue
+		}
+		if _, ok := values[name]; !ok {
+			t.Errorf("examples/promptgate.json does not set %s", name)
+		}
 	}
 }
 
