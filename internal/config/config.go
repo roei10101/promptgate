@@ -1,0 +1,148 @@
+// Package config reads the gateway's JSON configuration file.
+//
+// The file holds the same settings as the command-line flags. Load checks
+// its structure (known keys, right types); what the values mean is checked
+// where flags and environment variables are, so all three sources follow
+// the same rules.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// file mirrors the JSON document. Pointers tell an absent key, which falls
+// back to the default, from one set to a zero value.
+type file struct {
+	Upstream      *string           `json:"upstream"`
+	Listen        *string           `json:"listen"`
+	MetricsAddr   *string           `json:"metrics_addr"`
+	Mode          *string           `json:"mode"`
+	DetectorModes map[string]string `json:"detector_modes"`
+	Uninspectable *string           `json:"uninspectable"`
+	PII           *bool             `json:"pii"`
+	Injection     *bool             `json:"injection"`
+	AllowFile     *string           `json:"allow_file"`
+	AllowedModels *[]string         `json:"allowed_models"`
+	Canaries      *[]string         `json:"canaries"`
+	CanaryMode    *string           `json:"canary_mode"`
+	MaxBodyBytes  *int64            `json:"max_body_bytes"`
+}
+
+// Load reads the file at path and returns its settings keyed by flag name,
+// written the way the flag expects them. Unknown keys are an error: a
+// misspelled "detector_modes" must not silently leave a policy off.
+func Load(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path comes from the operator
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	values, err := parse(data, filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	return values, nil
+}
+
+// parse decodes a configuration document. A relative allow_file is resolved
+// against dir, the directory of the config file, so that the pair can be
+// moved or mounted together.
+func parse(data []byte, dir string) (map[string]string, error) {
+	var f file
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("file is empty")
+		}
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected data after the configuration object")
+	}
+
+	values := make(map[string]string)
+	for name, s := range map[string]*string{
+		"upstream":      f.Upstream,
+		"listen":        f.Listen,
+		"metrics-addr":  f.MetricsAddr,
+		"mode":          f.Mode,
+		"uninspectable": f.Uninspectable,
+		"canary-mode":   f.CanaryMode,
+	} {
+		if s != nil {
+			values[name] = *s
+		}
+	}
+	for name, b := range map[string]*bool{"pii": f.PII, "injection": f.Injection} {
+		if b != nil {
+			values[name] = strconv.FormatBool(*b)
+		}
+	}
+	if f.MaxBodyBytes != nil {
+		values["max-body-bytes"] = strconv.FormatInt(*f.MaxBodyBytes, 10)
+	}
+	if f.AllowFile != nil && *f.AllowFile != "" {
+		allow := *f.AllowFile
+		if !filepath.IsAbs(allow) {
+			allow = filepath.Join(dir, allow)
+		}
+		values["allow-file"] = allow
+	}
+
+	if f.AllowedModels != nil {
+		// An empty list reads as "no model is allowed", but an empty flag
+		// means "any model". Refuse it rather than pick one.
+		if len(*f.AllowedModels) == 0 {
+			return nil, errors.New("allowed_models is empty: leave it out to allow any model")
+		}
+		list, err := joinList("allowed_models", *f.AllowedModels)
+		if err != nil {
+			return nil, err
+		}
+		values["allowed-models"] = list
+	}
+	if f.Canaries != nil {
+		list, err := joinList("canaries", *f.Canaries)
+		if err != nil {
+			return nil, err
+		}
+		values["canaries"] = list
+	}
+	if len(f.DetectorModes) > 0 {
+		pairs := make([]string, 0, len(f.DetectorModes))
+		for name, mode := range f.DetectorModes {
+			pairs = append(pairs, name+"="+mode)
+		}
+		sort.Strings(pairs)
+		list, err := joinList("detector_modes", pairs)
+		if err != nil {
+			return nil, err
+		}
+		values["detector-modes"] = list
+	}
+	return values, nil
+}
+
+// joinList writes items as a comma-separated flag value. An item with a
+// comma in it would come back as two, and a single empty item as an empty
+// list, so both are refused.
+func joinList(key string, items []string) (string, error) {
+	for i, item := range items {
+		if strings.TrimSpace(item) == "" {
+			return "", fmt.Errorf("%s: entry %d is empty", key, i+1)
+		}
+		if strings.Contains(item, ",") {
+			return "", fmt.Errorf("%s: entry %d contains a comma", key, i+1)
+		}
+	}
+	return strings.Join(items, ","), nil
+}
