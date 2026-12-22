@@ -347,10 +347,28 @@ promptgate -upstream https://api.openai.com \
 - **Logs** name the client in each access line (`"client":"billing"`), never
   the key.
 
-The two options also work alone. Without `-upstream-key-file`, a client can
+The two key options also work alone. Without `-upstream-key-file`, a client can
 send its gateway key in one header and its own provider key in another. An
 upstream key without client keys is meant for a gateway on loopback; on any
 other address the gateway logs a warning at startup.
+
+### Rate limit
+
+`-rate-limit 120` lets each client send 120 requests a minute on average, so
+that one runaway job cannot use up the provider quota the others share. It
+needs `-client-keys-file`, since the key is what tells clients apart; all keys
+listed under one name share one allowance.
+
+- **Bursts.** The limit is a token bucket: `-rate-burst` is how many requests
+  a client may send at once after a quiet period. It defaults to the rate
+  itself; set it lower to spread requests out.
+- **Over the limit** the answer is `429` with
+  `"type": "promptgate_rate_limited"` and a `Retry-After` header, and the
+  request does not reach the upstream. `X-Promptgate-Action: rejected` tells
+  it apart from the provider's own `429`.
+- Every authenticated request counts, even one that is then blocked. The
+  counters are in memory: they start fresh on a restart, and several gateway
+  replicas each apply the limit on their own.
 
 ## Configuration
 
@@ -372,6 +390,8 @@ file, then the defaults: the first one that is set wins.
 | `-canary-mode`    | `PROMPTGATE_CANARY_MODE`    | `block`          | `block` or `monitor` a response that leaks a canary |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`); also how much of a response is held for the canary scan |
 | `-client-keys-file` | `PROMPTGATE_CLIENT_KEYS_FILE` | — (no authentication) | Keys clients must present, `name:sha256` per line (see above) |
+| `-rate-limit`     | `PROMPTGATE_RATE_LIMIT`     | `0` (no limit)   | Requests per minute each client may send (see above) |
+| `-rate-burst`     | `PROMPTGATE_RATE_BURST`     | `0` (same as the rate) | Requests a client may send at once |
 | `-upstream-key-file` | `PROMPTGATE_UPSTREAM_KEY_FILE` | — (client's own) | File with the provider key to send upstream (see above) |
 | `-upstream-key-header` | `PROMPTGATE_UPSTREAM_KEY_HEADER` | `Authorization` | Header that carries the provider key |
 | `-metrics-addr`   | `PROMPTGATE_METRICS_ADDR`   | — (off)          | Separate listener for Prometheus metrics (see below) |
@@ -491,6 +511,7 @@ cmd/promptgate     command-line entry point, flags, graceful shutdown
 internal/auth      client keys: generation, hashing, lookup
 internal/config    the JSON configuration file
 internal/detect    Detector interface, built-in secret detectors, redaction
+internal/ratelimit token bucket per client
 internal/proxy     the gateway handler: JSON inspection + reverse proxy
 web/playground     the detectors compiled to WebAssembly, with a static page
 examples           a configuration file that sets every option

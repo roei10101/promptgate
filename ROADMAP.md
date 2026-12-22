@@ -39,7 +39,7 @@ revised as the design becomes clearer.
 
 - [x] Gateway API keys for clients (hashed at rest), separate from the upstream credential
 - [x] Inject the upstream credential at the gateway so clients never hold it
-- [ ] Rate limiting per client (token bucket)
+- [x] Rate limiting per client (token bucket)
 - [ ] Token and request budgets per client
 - [ ] TLS listener
 

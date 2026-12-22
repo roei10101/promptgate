@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stores SHA-256 hashes; `promptgate new-key <client>` creates entries.
 - `-upstream-key-file` and `-upstream-key-header` make the gateway send the
   provider key itself, replacing any credential in the client's request.
+- Rate limit per client with `-rate-limit` (requests per minute) and
+  `-rate-burst`: requests over the limit get `429` `promptgate_rate_limited`
+  with a `Retry-After` header and never reach the upstream.
 
 ### Fixed
 
