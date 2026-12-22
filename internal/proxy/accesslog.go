@@ -16,6 +16,7 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status int
 	bytes  int64
+	client string // name of the authenticated client, if any
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
@@ -66,12 +67,16 @@ func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Tim
 		// the request rate and the latency histogram.
 		g.cfg.Metrics.observeRequest(status, rec.Header().Get(ActionHeader), elapsed)
 	}
-	g.cfg.Logger.LogAttrs(r.Context(), level, "request",
+	attrs := []slog.Attr{
 		slog.String("request_id", RequestID(r.Context())),
 		slog.String("method", r.Method),
 		slog.String("path", r.URL.Path),
 		slog.Int("status", status),
 		slog.Int64("bytes", rec.bytes),
 		slog.Float64("duration_ms", float64(elapsed.Microseconds())/1000),
-	)
+	}
+	if rec.client != "" {
+		attrs = append(attrs, slog.String("client", rec.client))
+	}
+	g.cfg.Logger.LogAttrs(r.Context(), level, "request", attrs...)
 }

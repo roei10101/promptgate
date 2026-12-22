@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/auth"
 	"github.com/roei10101/promptgate/internal/detect"
 )
 
@@ -141,6 +142,10 @@ type Config struct {
 	// MaxBodyBytes defaults to DefaultMaxBodyBytes. It also bounds how much
 	// of a response is held back while it is scanned for canaries.
 	MaxBodyBytes int64
+	// ClientKeys, when set, are the keys clients must present, in any of
+	// the credential headers LLM SDKs use. Requests without a valid key are
+	// answered with 401, and a gateway key is never forwarded upstream.
+	ClientKeys *auth.Keys
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
 	// Metrics, when set, counts requests, findings and upstream errors.
@@ -237,6 +242,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
 		return
+	}
+
+	if g.cfg.ClientKeys != nil {
+		client, ok := g.authenticate(w, r)
+		if !ok {
+			return
+		}
+		rec.client = client
 	}
 
 	if r.Body != nil && r.Body != http.NoBody && isJSON(r.Header.Get("Content-Type")) {
