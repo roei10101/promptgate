@@ -21,6 +21,7 @@ import (
 
 	"github.com/roei10101/promptgate/internal/auth"
 	"github.com/roei10101/promptgate/internal/detect"
+	"github.com/roei10101/promptgate/internal/ratelimit"
 )
 
 // Mode decides what the gateway does with a request that contains a finding.
@@ -146,6 +147,10 @@ type Config struct {
 	// the credential headers LLM SDKs use. Requests without a valid key are
 	// answered with 401, and a gateway key is never forwarded upstream.
 	ClientKeys *auth.Keys
+	// RateLimiter, when set, limits how many requests each client may send;
+	// the rest are answered with 429. It needs ClientKeys, which are what
+	// tells clients apart.
+	RateLimiter *ratelimit.Limiter
 	// UpstreamKey, when set, is the provider credential. The gateway sends
 	// it with every request, in place of any credential the client sent,
 	// so that clients never need to hold it.
@@ -204,6 +209,9 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if cfg.RateLimiter != nil && cfg.ClientKeys == nil {
+		return nil, errors.New("a rate limit needs client keys to tell clients apart")
 	}
 	if cfg.UpstreamKey != "" {
 		if err := checkUpstreamKey(cfg.UpstreamKey); err != nil {
@@ -270,6 +278,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rec.client = client
+		if g.cfg.RateLimiter != nil && !g.withinRate(w, r, client) {
+			return
+		}
 	}
 
 	if r.Body != nil && r.Body != http.NoBody && isJSON(r.Header.Get("Content-Type")) {
