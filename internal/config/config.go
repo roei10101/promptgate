@@ -23,6 +23,9 @@ import (
 // back to the default, from one set to a zero value.
 type file struct {
 	Upstream      *string           `json:"upstream"`
+	UpstreamKey   *string           `json:"upstream_key_file"`
+	UpstreamKeyIn *string           `json:"upstream_key_header"`
+	ClientKeys    *string           `json:"client_keys_file"`
 	Listen        *string           `json:"listen"`
 	MetricsAddr   *string           `json:"metrics_addr"`
 	Mode          *string           `json:"mode"`
@@ -52,9 +55,9 @@ func Load(path string) (map[string]string, error) {
 	return values, nil
 }
 
-// parse decodes a configuration document. A relative allow_file is resolved
-// against dir, the directory of the config file, so that the pair can be
-// moved or mounted together.
+// parse decodes a configuration document. Relative file names in it are
+// resolved against dir, the directory of the config file, so that the files
+// can be moved or mounted together.
 func parse(data []byte, dir string) (map[string]string, error) {
 	var f file
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -77,6 +80,8 @@ func parse(data []byte, dir string) (map[string]string, error) {
 		"mode":          f.Mode,
 		"uninspectable": f.Uninspectable,
 		"canary-mode":   f.CanaryMode,
+
+		"upstream-key-header": f.UpstreamKeyIn,
 	} {
 		if s != nil {
 			values[name] = *s
@@ -90,12 +95,18 @@ func parse(data []byte, dir string) (map[string]string, error) {
 	if f.MaxBodyBytes != nil {
 		values["max-body-bytes"] = strconv.FormatInt(*f.MaxBodyBytes, 10)
 	}
-	if f.AllowFile != nil && *f.AllowFile != "" {
-		allow := *f.AllowFile
-		if !filepath.IsAbs(allow) {
-			allow = filepath.Join(dir, allow)
+	for name, path := range map[string]*string{
+		"allow-file":        f.AllowFile,
+		"client-keys-file":  f.ClientKeys,
+		"upstream-key-file": f.UpstreamKey,
+	} {
+		if path == nil || *path == "" {
+			continue
 		}
-		values["allow-file"] = allow
+		values[name] = *path
+		if !filepath.IsAbs(*path) {
+			values[name] = filepath.Join(dir, *path)
+		}
 	}
 
 	if f.AllowedModels != nil {

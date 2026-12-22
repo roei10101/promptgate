@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/auth"
 	"github.com/roei10101/promptgate/internal/config"
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/proxy"
@@ -89,7 +90,12 @@ func TestParseOptionsEnvironmentAndFlagPrecedence(t *testing.T) {
 
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "promptgate.json")
+	return writeFile(t, "promptgate.json", content)
+}
+
+func writeFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +209,9 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"only allowed at the end": {"-upstream", "https://api.example", "-allowed-models", "gpt-*-mini"},
 		"is too short":            {"-upstream", "https://api.example", "-canaries", "abc"},
 		"unknown canary mode":     {"-upstream", "https://api.example", "-canary-mode", "redact"},
+		"read client-keys-file":   {"-upstream", "https://api.example", "-client-keys-file", "does-not-exist.txt"},
+		"read upstream-key-file":  {"-upstream", "https://api.example", "-upstream-key-file", "does-not-exist.txt"},
+		"unknown upstream key":    {"-upstream", "https://api.example", "-upstream-key-header", "Cookie"},
 	}
 	for want, args := range cases {
 		_, err := parseOptions(args, env(nil), io.Discard)
@@ -378,5 +387,69 @@ func TestRunStopsWhenTheMetricsListenerFails(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("run kept serving after the metrics listener failed")
+	}
+}
+
+func TestNewKeyWorksInTheClientKeysFile(t *testing.T) {
+	var entry, notice strings.Builder
+	if err := newKey([]string{"billing"}, &entry, &notice); err != nil {
+		t.Fatal(err)
+	}
+	key := strings.TrimSpace(notice.String()[strings.LastIndex(notice.String(), " "):])
+	if strings.Contains(entry.String(), key) {
+		t.Error("the entry for the file contains the key itself")
+	}
+
+	opts, err := parseOptions([]string{"-upstream", "https://api.example",
+		"-client-keys-file", writeFile(t, "keys.txt", entry.String())}, env(nil), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, ok := opts.clientKeys.Client(key); !ok || name != "billing" {
+		t.Errorf("Client = %q, %v, want billing", name, ok)
+	}
+
+	for _, args := range [][]string{nil, {"a", "b"}, {"no spaces"}} {
+		if err := newKey(args, io.Discard, io.Discard); err == nil {
+			t.Errorf("new-key %q succeeded", args)
+		}
+	}
+}
+
+func TestUpstreamKeyFile(t *testing.T) {
+	path := writeFile(t, "key.txt", "provider-credential\n")
+	opts, err := parseOptions(nil, env(map[string]string{
+		"PROMPTGATE_UPSTREAM":            "https://api.example",
+		"PROMPTGATE_UPSTREAM_KEY_FILE":   path,
+		"PROMPTGATE_UPSTREAM_KEY_HEADER": "x-api-key",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.upstreamKey != "provider-credential" || opts.keyHeader != "X-Api-Key" {
+		t.Errorf("key = %q in %q", opts.upstreamKey, opts.keyHeader)
+	}
+
+	_, err = parseOptions([]string{"-upstream", "https://api.example",
+		"-upstream-key-file", writeFile(t, "empty.txt", "\n")}, env(nil), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Errorf("empty file: error = %v", err)
+	}
+}
+
+func TestOpenCredential(t *testing.T) {
+	for listen, want := range map[string]bool{
+		"127.0.0.1:8080": false, "[::1]:8080": false, "localhost:8080": false,
+		":8080": true, "0.0.0.0:8080": true, "10.0.0.5:8080": true, "gateway.internal:8080": true,
+	} {
+		if got := openCredential(options{listen: listen, upstreamKey: "k"}); got != want {
+			t.Errorf("%s: openCredential = %v, want %v", listen, got, want)
+		}
+		if openCredential(options{listen: listen}) {
+			t.Errorf("%s: reported without an upstream key", listen)
+		}
+		if openCredential(options{listen: listen, upstreamKey: "k", clientKeys: &auth.Keys{}}) {
+			t.Errorf("%s: reported although clients are authenticated", listen)
+		}
 	}
 }

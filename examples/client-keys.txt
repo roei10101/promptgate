@@ -1,0 +1,4 @@
+# Keys clients may use, as name:sha256. Create an entry with
+#   promptgate new-key <client name> >> client-keys.txt
+# This one is an example whose key was thrown away: replace it.
+example-app:faebd155eed2763a67b03e0ec94c1adcedd6f9a40b9efd686a007f48105452e4

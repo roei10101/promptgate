@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/auth"
 	"github.com/roei10101/promptgate/internal/config"
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/metrics"
@@ -37,7 +38,13 @@ func main() {
 func realMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Getenv, os.Stderr); err != nil {
+	var err error
+	if args := os.Args[1:]; len(args) > 0 && args[0] == "new-key" {
+		err = newKey(args[1:], os.Stdout, os.Stderr)
+	} else {
+		err = run(ctx, args, os.Getenv, os.Stderr)
+	}
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -63,6 +70,9 @@ type options struct {
 	canaries      []string
 	canaryMode    proxy.CanaryMode
 	maxBodyBytes  int64
+	clientKeys    *auth.Keys
+	upstreamKey   string
+	keyHeader     string
 	showVersion   bool
 }
 
@@ -103,6 +113,35 @@ func readAllowList(path string) ([]string, error) {
 		values = append(values, line)
 	}
 	return values, nil
+}
+
+// readClientKeys loads the keys clients authenticate with.
+func readClientKeys(path string) (*auth.Keys, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: path comes from the operator
+	if err != nil {
+		return nil, fmt.Errorf("read client-keys-file: %w", err)
+	}
+	defer f.Close()
+	keys, err := auth.Parse(f)
+	if err != nil {
+		return nil, fmt.Errorf("client-keys-file %s: %w", path, err)
+	}
+	return keys, nil
+}
+
+// readUpstreamKey loads the provider credential. It is only taken from a
+// file: command lines and environments are visible in process listings and
+// crash reports.
+func readUpstreamKey(path string) (string, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path comes from the operator
+	if err != nil {
+		return "", fmt.Errorf("read upstream-key-file: %w", err)
+	}
+	key := strings.TrimSpace(string(data))
+	if key == "" {
+		return "", fmt.Errorf("upstream-key-file %s is empty", path)
+	}
+	return key, nil
 }
 
 // envKey returns the environment variable behind a flag, e.g.
@@ -188,6 +227,12 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"comma-separated system-prompt canaries to look for in responses, streamed ones included (default: responses are not scanned) (env PROMPTGATE_CANARIES)")
 	canaryMode := fs.String("canary-mode", string(proxy.CanaryBlock),
 		"what to do with a response that contains a canary: block or monitor (env PROMPTGATE_CANARY_MODE)")
+	clientKeysFile := fs.String("client-keys-file", "",
+		"file of client keys, one name:sha256 entry per line (see new-key); requests without one of these keys are rejected (default: no authentication) (env PROMPTGATE_CLIENT_KEYS_FILE)")
+	upstreamKeyFile := fs.String("upstream-key-file", "",
+		"file holding the provider API key, sent upstream in place of the client's credentials (default: pass the client's through) (env PROMPTGATE_UPSTREAM_KEY_FILE)")
+	upstreamKeyHeader := fs.String("upstream-key-header", "Authorization",
+		"header for the key from -upstream-key-file: Authorization (as a bearer token), X-Api-Key, X-Goog-Api-Key or Api-Key (env PROMPTGATE_UPSTREAM_KEY_HEADER)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
@@ -244,6 +289,19 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if opts.canaryMode, err = proxy.ParseCanaryMode(*canaryMode); err != nil {
 		return options{}, err
 	}
+	if *clientKeysFile != "" {
+		if opts.clientKeys, err = readClientKeys(*clientKeysFile); err != nil {
+			return options{}, err
+		}
+	}
+	if *upstreamKeyFile != "" {
+		if opts.upstreamKey, err = readUpstreamKey(*upstreamKeyFile); err != nil {
+			return options{}, err
+		}
+	}
+	if opts.keyHeader, err = proxy.ParseUpstreamKeyHeader(*upstreamKeyHeader); err != nil {
+		return options{}, err
+	}
 	opts.maxBodyBytes, err = strconv.ParseInt(*maxBody, 10, 64)
 	if err != nil || opts.maxBodyBytes <= 0 {
 		return options{}, fmt.Errorf("invalid max-body-bytes %q: want a positive integer", *maxBody)
@@ -266,7 +324,10 @@ func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics) (ht
 		MaxBodyBytes:  opts.maxBodyBytes,
 		Logger:        logger,
 		Metrics:       gwMetrics,
+		ClientKeys:    opts.clientKeys,
+		UpstreamKey:   opts.upstreamKey,
 
+		UpstreamKeyHeader:   opts.keyHeader,
 		ToolResultDetectors: toolResultDetectors(opts),
 	})
 }
@@ -295,6 +356,39 @@ func checkConfig(ctx context.Context, args []string, getenv func(string) string,
 	}
 	_, err = fmt.Fprintf(stderr, "configuration is valid: %s, mode %s\n", opts.upstream.Redacted(), opts.mode)
 	return err
+}
+
+// newKey creates a key for the client named in args. The entry for the
+// client keys file goes to stdout, so that it can be appended to the file,
+// and the key itself to stderr: this is the only time it is shown.
+func newKey(args []string, stdout, stderr io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: promptgate new-key <client name>")
+	}
+	key := auth.NewKey()
+	entry, err := auth.Entry(args[0], key)
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintln(stdout, entry); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stderr, "key for %s (not stored, copy it now): %s\n", args[0], key)
+	return err
+}
+
+// openCredential reports whether the options let anyone who can reach the
+// listener use the provider credential.
+func openCredential(opts options) bool {
+	if opts.upstreamKey == "" || opts.clientKeys != nil {
+		return false
+	}
+	host, _, err := net.SplitHostPort(opts.listen)
+	if err != nil || host == "localhost" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
 }
 
 // checkAddr reports whether addr has the host:port form a listener needs.
@@ -361,7 +455,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		go func() { errc <- s.ListenAndServe() }()
 	}
 	logger.Info("promptgate listening", "version", version, "config", opts.configFile, "listen", opts.listen,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr)
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr,
+		"client_keys", opts.clientKeys.Len(), "upstream_key", opts.upstreamKey != "")
+	if openCredential(opts) {
+		logger.Warn("anyone who can reach this address can use the upstream key: set -client-keys-file", "listen", opts.listen)
+	}
 
 	var runErr error
 	select {

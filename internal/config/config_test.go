@@ -11,6 +11,9 @@ import (
 func TestParseAllSettings(t *testing.T) {
 	got, err := parse([]byte(`{
 		"upstream": "https://api.example",
+		"upstream_key_file": "/run/secrets/provider",
+		"upstream_key_header": "x-api-key",
+		"client_keys_file": "clients.txt",
 		"listen": ":9000",
 		"metrics_addr": "127.0.0.1:9090",
 		"mode": "redact",
@@ -41,6 +44,10 @@ func TestParseAllSettings(t *testing.T) {
 		"canaries":       "pg-canary-1a2b3c4d",
 		"canary-mode":    "monitor",
 		"max-body-bytes": "2048",
+
+		"upstream-key-file":   "/run/secrets/provider",
+		"upstream-key-header": "x-api-key",
+		"client-keys-file":    filepath.Join("/etc/promptgate", "clients.txt"),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)

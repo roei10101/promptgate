@@ -1,5 +1,8 @@
 {
   "upstream": "http://localhost:11434",
+  "upstream_key_file": "upstream-key.txt",
+  "upstream_key_header": "Authorization",
+  "client_keys_file": "client-keys.txt",
   "listen": "127.0.0.1:8080",
   "metrics_addr": "127.0.0.1:9090",
   "mode": "redact",

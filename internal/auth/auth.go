@@ -105,8 +105,13 @@ func (k *Keys) Client(key string) (name string, ok bool) {
 	return name, ok
 }
 
-// Len returns the number of keys.
-func (k *Keys) Len() int { return len(k.clients) }
+// Len returns the number of keys. It is 0 for a nil set.
+func (k *Keys) Len() int {
+	if k == nil {
+		return 0
+	}
+	return len(k.clients)
+}
 
 // checkName keeps names to characters that are safe in logs and in the file
 // format itself. The offending name is not repeated, in case it is a key.
