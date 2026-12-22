@@ -25,7 +25,9 @@ func TestParseAllSettings(t *testing.T) {
 		"allowed_models": ["llama3.1:8b", "qwen2.5-*"],
 		"canaries": ["pg-canary-1a2b3c4d"],
 		"canary_mode": "monitor",
-		"max_body_bytes": 2048
+		"max_body_bytes": 2048,
+		"rate_limit": 120,
+		"rate_burst": 20
 	}`), "/etc/promptgate")
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +46,8 @@ func TestParseAllSettings(t *testing.T) {
 		"canaries":       "pg-canary-1a2b3c4d",
 		"canary-mode":    "monitor",
 		"max-body-bytes": "2048",
+		"rate-limit":     "120",
+		"rate-burst":     "20",
 
 		"upstream-key-file":   "/run/secrets/provider",
 		"upstream-key-header": "x-api-key",

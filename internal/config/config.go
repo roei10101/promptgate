@@ -38,6 +38,8 @@ type file struct {
 	Canaries      *[]string         `json:"canaries"`
 	CanaryMode    *string           `json:"canary_mode"`
 	MaxBodyBytes  *int64            `json:"max_body_bytes"`
+	RateLimit     *int64            `json:"rate_limit"`
+	RateBurst     *int64            `json:"rate_burst"`
 }
 
 // Load reads the file at path and returns its settings keyed by flag name,
@@ -92,8 +94,14 @@ func parse(data []byte, dir string) (map[string]string, error) {
 			values[name] = strconv.FormatBool(*b)
 		}
 	}
-	if f.MaxBodyBytes != nil {
-		values["max-body-bytes"] = strconv.FormatInt(*f.MaxBodyBytes, 10)
+	for name, n := range map[string]*int64{
+		"max-body-bytes": f.MaxBodyBytes,
+		"rate-limit":     f.RateLimit,
+		"rate-burst":     f.RateBurst,
+	} {
+		if n != nil {
+			values[name] = strconv.FormatInt(*n, 10)
+		}
 	}
 	for name, path := range map[string]*string{
 		"allow-file":        f.AllowFile,

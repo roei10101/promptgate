@@ -24,6 +24,7 @@ import (
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/metrics"
 	"github.com/roei10101/promptgate/internal/proxy"
+	"github.com/roei10101/promptgate/internal/ratelimit"
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".
@@ -71,6 +72,7 @@ type options struct {
 	canaryMode    proxy.CanaryMode
 	maxBodyBytes  int64
 	clientKeys    *auth.Keys
+	rateLimiter   *ratelimit.Limiter
 	upstreamKey   string
 	keyHeader     string
 	showVersion   bool
@@ -142,6 +144,29 @@ func readUpstreamKey(path string) (string, error) {
 		return "", fmt.Errorf("upstream-key-file %s is empty", path)
 	}
 	return key, nil
+}
+
+// newRateLimiter builds the limiter for -rate-limit and -rate-burst, or
+// returns nil when the limit is off. A burst of 0 means the same as the rate.
+func newRateLimiter(rate, burst string) (*ratelimit.Limiter, error) {
+	perMinute, err := strconv.Atoi(rate)
+	if err != nil || perMinute < 0 {
+		return nil, fmt.Errorf("invalid rate-limit %q: want requests per minute, or 0 for no limit", rate)
+	}
+	size, err := strconv.Atoi(burst)
+	if err != nil || size < 0 {
+		return nil, fmt.Errorf("invalid rate-burst %q: want a number of requests, or 0 for the rate limit", burst)
+	}
+	if perMinute == 0 {
+		if size != 0 {
+			return nil, errors.New("rate-burst has no effect without rate-limit")
+		}
+		return nil, nil
+	}
+	if size == 0 {
+		size = perMinute
+	}
+	return ratelimit.New(perMinute, size)
 }
 
 // envKey returns the environment variable behind a flag, e.g.
@@ -229,6 +254,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"what to do with a response that contains a canary: block or monitor (env PROMPTGATE_CANARY_MODE)")
 	clientKeysFile := fs.String("client-keys-file", "",
 		"file of client keys, one name:sha256 entry per line (see new-key); requests without one of these keys are rejected (default: no authentication) (env PROMPTGATE_CLIENT_KEYS_FILE)")
+	rateLimit := fs.String("rate-limit", "0",
+		"requests per minute each client may send, 0 for no limit; needs -client-keys-file (env PROMPTGATE_RATE_LIMIT)")
+	rateBurst := fs.String("rate-burst", "0",
+		"requests a client may send at once, 0 for the same number as -rate-limit (env PROMPTGATE_RATE_BURST)")
 	upstreamKeyFile := fs.String("upstream-key-file", "",
 		"file holding the provider API key, sent upstream in place of the client's credentials (default: pass the client's through) (env PROMPTGATE_UPSTREAM_KEY_FILE)")
 	upstreamKeyHeader := fs.String("upstream-key-header", "Authorization",
@@ -294,6 +323,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 			return options{}, err
 		}
 	}
+	if opts.rateLimiter, err = newRateLimiter(*rateLimit, *rateBurst); err != nil {
+		return options{}, err
+	}
 	if *upstreamKeyFile != "" {
 		if opts.upstreamKey, err = readUpstreamKey(*upstreamKeyFile); err != nil {
 			return options{}, err
@@ -325,6 +357,7 @@ func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics) (ht
 		Logger:        logger,
 		Metrics:       gwMetrics,
 		ClientKeys:    opts.clientKeys,
+		RateLimiter:   opts.rateLimiter,
 		UpstreamKey:   opts.upstreamKey,
 
 		UpstreamKeyHeader:   opts.keyHeader,
@@ -456,7 +489,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	}
 	logger.Info("promptgate listening", "version", version, "config", opts.configFile, "listen", opts.listen,
 		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr,
-		"client_keys", opts.clientKeys.Len(), "upstream_key", opts.upstreamKey != "")
+		"client_keys", opts.clientKeys.Len(), "rate_limited", opts.rateLimiter != nil, "upstream_key", opts.upstreamKey != "")
 	if openCredential(opts) {
 		logger.Warn("anyone who can reach this address can use the upstream key: set -client-keys-file", "listen", opts.listen)
 	}

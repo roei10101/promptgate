@@ -47,6 +47,9 @@ func TestParseOptionsDefaults(t *testing.T) {
 	if opts.maxBodyBytes != proxy.DefaultMaxBodyBytes {
 		t.Errorf("maxBodyBytes = %d", opts.maxBodyBytes)
 	}
+	if opts.rateLimiter != nil {
+		t.Error("rate limiter set, want no limit by default")
+	}
 	if opts.upstream.String() != "https://api.example" {
 		t.Errorf("upstream = %s", opts.upstream)
 	}
@@ -211,6 +214,10 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"unknown canary mode":     {"-upstream", "https://api.example", "-canary-mode", "redact"},
 		"read client-keys-file":   {"-upstream", "https://api.example", "-client-keys-file", "does-not-exist.txt"},
 		"read upstream-key-file":  {"-upstream", "https://api.example", "-upstream-key-file", "does-not-exist.txt"},
+		"invalid rate-limit":      {"-upstream", "https://api.example", "-rate-limit", "10/s"},
+		"rate limit must be 1 to": {"-upstream", "https://api.example", "-rate-limit", "1000001"},
+		"invalid rate-burst":      {"-upstream", "https://api.example", "-rate-limit", "10", "-rate-burst", "-1"},
+		"has no effect without":   {"-upstream", "https://api.example", "-rate-burst", "10"},
 		"unknown upstream key":    {"-upstream", "https://api.example", "-upstream-key-header", "Cookie"},
 	}
 	for want, args := range cases {
@@ -239,6 +246,7 @@ func TestCheckConfigReportsWhatWouldFailAtStartup(t *testing.T) {
 	cases := map[string]string{
 		"unknown mode":         `{"upstream": "https://api.example", "mode": "shrug"}`,
 		"email_address":        `{"upstream": "https://api.example", "detector_modes": {"email_address": "redact"}}`,
+		"needs client keys":    `{"upstream": "https://api.example", "rate_limit": 60}`,
 		"invalid listen":       `{"upstream": "https://api.example", "listen": "localhost"}`,
 		"invalid metrics-addr": `{"upstream": "https://api.example", "metrics_addr": ":99999"}`,
 	}
@@ -412,6 +420,28 @@ func TestNewKeyWorksInTheClientKeysFile(t *testing.T) {
 	for _, args := range [][]string{nil, {"a", "b"}, {"no spaces"}} {
 		if err := newKey(args, io.Discard, io.Discard); err == nil {
 			t.Errorf("new-key %q succeeded", args)
+		}
+	}
+}
+
+func TestRateBurstDefaultsToTheRate(t *testing.T) {
+	for burst, want := range map[string]int{"0": 3, "1": 1, "5": 5} {
+		opts, err := parseOptions(nil, env(map[string]string{
+			"PROMPTGATE_UPSTREAM":   "https://api.example",
+			"PROMPTGATE_RATE_LIMIT": "3",
+			"PROMPTGATE_RATE_BURST": burst,
+		}), io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := 0
+		for range 10 {
+			if ok, _ := opts.rateLimiter.Allow("billing"); ok {
+				got++
+			}
+		}
+		if got != want {
+			t.Errorf("burst %s: %d requests at once, want %d", burst, got, want)
 		}
 	}
 }
