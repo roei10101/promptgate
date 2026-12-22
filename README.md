@@ -78,7 +78,8 @@ promptgate -upstream http://localhost:11434
 
 Then point your client's base URL at `http://127.0.0.1:8080` instead of the
 provider. Paths, query strings, headers (including the client's own
-`Authorization` header) and streamed responses pass through unchanged.
+`Authorization` header, unless you turn on [access control](#access-control))
+and streamed responses pass through unchanged.
 
 A request with a credential in it is stopped:
 
@@ -307,6 +308,50 @@ they can be matched as written. With canaries set, the gateway asks the
 upstream for gzip itself and decodes it; a response in any other encoding
 follows `-uninspectable`.
 
+## Access control
+
+By default the gateway passes each client's own provider key through. It can
+also hold the provider key itself and give every client a gateway key
+instead, so that a leaked client key only works against the gateway and is
+revoked by deleting one line.
+
+Create a key per client. The entry for the file goes to stdout and the key
+to stderr, where it is shown once:
+
+```console
+$ promptgate new-key billing >> client-keys.txt
+key for billing (not stored, copy it now): pgk_…
+```
+
+Put the provider key in a file of its own (a Docker or Kubernetes secret
+works) and start the gateway with both:
+
+```sh
+promptgate -upstream https://api.openai.com \
+  -client-keys-file client-keys.txt -upstream-key-file provider-key.txt
+```
+
+- **Clients keep their SDK.** The gateway key goes where the provider key
+  would: `Authorization: Bearer`, `X-Api-Key`, `X-Goog-Api-Key` or
+  `Api-Key`. A request without a valid key gets `401` with
+  `"type": "promptgate_unauthorized"`; only `/healthz` stays open.
+- **The gateway key stays at the gateway.** The header that held it is
+  removed before the request is forwarded. With `-upstream-key-file`, all
+  four headers are replaced by the provider key, sent in the header named by
+  `-upstream-key-header` (use `X-Api-Key` for Anthropic, `X-Goog-Api-Key`
+  for Gemini).
+- **The file holds no keys**, only their SHA-256. Keys are 256 random bits,
+  so the hashes cannot be guessed back.
+- **Rotation:** a name may be listed twice. Add the new key, move the client
+  over, then remove the old line. The file is read at startup.
+- **Logs** name the client in each access line (`"client":"billing"`), never
+  the key.
+
+The two options also work alone. Without `-upstream-key-file`, a client can
+send its gateway key in one header and its own provider key in another. An
+upstream key without client keys is meant for a gateway on loopback; on any
+other address the gateway logs a warning at startup.
+
 ## Configuration
 
 Settings come from flags, then environment variables, then the configuration
@@ -326,6 +371,9 @@ file, then the defaults: the first one that is set wins.
 | `-canaries`       | `PROMPTGATE_CANARIES`       | — (off)          | System-prompt canaries to look for in responses (see above) |
 | `-canary-mode`    | `PROMPTGATE_CANARY_MODE`    | `block`          | `block` or `monitor` a response that leaks a canary |
 | `-max-body-bytes` | `PROMPTGATE_MAX_BODY_BYTES` | `10485760`       | Largest request body accepted (else `413`); also how much of a response is held for the canary scan |
+| `-client-keys-file` | `PROMPTGATE_CLIENT_KEYS_FILE` | — (no authentication) | Keys clients must present, `name:sha256` per line (see above) |
+| `-upstream-key-file` | `PROMPTGATE_UPSTREAM_KEY_FILE` | — (client's own) | File with the provider key to send upstream (see above) |
+| `-upstream-key-header` | `PROMPTGATE_UPSTREAM_KEY_HEADER` | `Authorization` | Header that carries the provider key |
 | `-metrics-addr`   | `PROMPTGATE_METRICS_ADDR`   | — (off)          | Separate listener for Prometheus metrics (see below) |
 | `-config`         | `PROMPTGATE_CONFIG`         | —                | JSON configuration file (see below)      |
 | `-version`        |                             |                  | Print the version and exit               |
@@ -347,8 +395,8 @@ underscores; lists and per-detector modes are real JSON arrays and objects:
 }
 ```
 
-[`examples/promptgate.json`](examples/promptgate.json) sets every option. A
-relative `allow_file` is looked up next to the config file. Unknown keys,
+[`examples/promptgate.json`](examples/promptgate.json) sets every option. Relative
+file names are looked up next to the config file. Unknown keys,
 wrong types and an empty `allowed_models` list are errors, so a typo cannot
 quietly leave a policy off.
 
@@ -418,8 +466,11 @@ clients. Known gaps, most of which are on the roadmap:
 - Only request bodies are scanned for secrets — not headers, URLs or
   responses. Responses are only searched for the canaries you configure.
 - JSON object keys are not scanned, only string values.
-- The gateway listens on plain HTTP and has no authentication of its own, so
-  it binds to loopback by default. Put it behind TLS if you expose it.
+- The gateway listens on plain HTTP, so it binds to loopback by default. Put
+  it behind TLS if you expose it: client keys would otherwise cross the
+  network in the clear.
+- Gateway keys are not accepted in the URL (`?key=…`), which some Gemini
+  clients use instead of a header.
 - Detection is pattern-based: a secret in an unknown format, or one that is
   encoded or split across messages, is not caught. The same goes for prompt
   injection that avoids the known phrasings.
@@ -437,6 +488,7 @@ Layout:
 
 ```
 cmd/promptgate     command-line entry point, flags, graceful shutdown
+internal/auth      client keys: generation, hashing, lookup
 internal/config    the JSON configuration file
 internal/detect    Detector interface, built-in secret detectors, redaction
 internal/proxy     the gateway handler: JSON inspection + reverse proxy

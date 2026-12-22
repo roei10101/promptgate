@@ -37,8 +37,8 @@ revised as the design becomes clearer.
 
 ## Milestone 4 — Access control and limits
 
-- [ ] Gateway API keys for clients (hashed at rest), separate from the upstream credential
-- [ ] Inject the upstream credential at the gateway so clients never hold it
+- [x] Gateway API keys for clients (hashed at rest), separate from the upstream credential
+- [x] Inject the upstream credential at the gateway so clients never hold it
 - [ ] Rate limiting per client (token bucket)
 - [ ] Token and request budgets per client
 - [ ] TLS listener

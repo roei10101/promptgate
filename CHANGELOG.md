@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment variables override it; unknown keys are errors.
 - `promptgate check-config` runs the startup checks on the flags,
   environment and configuration file and exits without listening.
+- Client authentication with `-client-keys-file`
+  (`PROMPTGATE_CLIENT_KEYS_FILE`): requests without a gateway key get `401`
+  `promptgate_unauthorized`, and access log lines name the client. The file
+  stores SHA-256 hashes; `promptgate new-key <client>` creates entries.
+- `-upstream-key-file` and `-upstream-key-header` make the gateway send the
+  provider key itself, replacing any credential in the client's request.
 
 ### Fixed
 
