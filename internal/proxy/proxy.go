@@ -146,6 +146,14 @@ type Config struct {
 	// the credential headers LLM SDKs use. Requests without a valid key are
 	// answered with 401, and a gateway key is never forwarded upstream.
 	ClientKeys *auth.Keys
+	// UpstreamKey, when set, is the provider credential. The gateway sends
+	// it with every request, in place of any credential the client sent,
+	// so that clients never need to hold it.
+	UpstreamKey string
+	// UpstreamKeyHeader is the header for UpstreamKey: Authorization (the
+	// default, sent as a bearer token), X-Api-Key, X-Goog-Api-Key or
+	// Api-Key.
+	UpstreamKeyHeader string
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
 	// Metrics, when set, counts requests, findings and upstream errors.
@@ -197,6 +205,15 @@ func New(cfg Config) (http.Handler, error) {
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = DefaultMaxBodyBytes
 	}
+	if cfg.UpstreamKey != "" {
+		if err := checkUpstreamKey(cfg.UpstreamKey); err != nil {
+			return nil, err
+		}
+		var err error
+		if cfg.UpstreamKeyHeader, err = ParseUpstreamKeyHeader(cfg.UpstreamKeyHeader); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -208,6 +225,9 @@ func New(cfg Config) (http.Handler, error) {
 		// is not disclosed to a third-party API.
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(cfg.Upstream)
+			if cfg.UpstreamKey != "" {
+				setUpstreamKey(pr.Out.Header, cfg.UpstreamKeyHeader, cfg.UpstreamKey)
+			}
 			if len(cfg.Canaries) > 0 {
 				// Without an Accept-Encoding of ours, the transport asks for
 				// gzip itself and hands back the decompressed body.

@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -55,4 +57,46 @@ func credential(header, value string) string {
 		return ""
 	}
 	return strings.TrimSpace(key)
+}
+
+// ParseUpstreamKeyHeader returns the canonical form of the header that
+// carries the provider credential. An empty string means Authorization.
+//
+// Only the known credential headers are accepted: those are the ones
+// removed from client requests, so a client cannot send a second value.
+func ParseUpstreamKeyHeader(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return credentialHeaders[0], nil
+	}
+	for _, header := range credentialHeaders {
+		if strings.EqualFold(s, header) {
+			return header, nil
+		}
+	}
+	return "", fmt.Errorf("unknown upstream key header %q (want %s)", s, strings.Join(credentialHeaders, ", "))
+}
+
+// checkUpstreamKey rejects a key that is not a single printable word, such
+// as a file with two keys in it. Go would refuse to send some of these, but
+// only once the first request comes in.
+func checkUpstreamKey(key string) error {
+	for i := 0; i < len(key); i++ {
+		if key[i] <= ' ' || key[i] > '~' {
+			return errors.New("the upstream key contains whitespace or non-ASCII characters")
+		}
+	}
+	return nil
+}
+
+// setUpstreamKey replaces whatever credentials the client sent with the
+// provider key.
+func setUpstreamKey(h http.Header, header, key string) {
+	for _, name := range credentialHeaders {
+		h.Del(name)
+	}
+	if header == "Authorization" {
+		key = "Bearer " + key
+	}
+	h.Set(header, key)
 }

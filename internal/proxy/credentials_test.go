@@ -163,3 +163,64 @@ func TestClientMayBringItsOwnProviderKey(t *testing.T) {
 		t.Error("want the provider key forwarded and the gateway key removed")
 	}
 }
+
+func TestUpstreamKeyReplacesClientCredentials(t *testing.T) {
+	key, keys := clientKey(t)
+	for header, want := range map[string]string{
+		"":               "Bearer provider-credential",
+		"authorization":  "Bearer provider-credential",
+		"x-api-key":      "provider-credential",
+		"X-Goog-Api-Key": "provider-credential",
+		"api-key":        "provider-credential",
+	} {
+		up := newUpstream(t)
+		gw, logs := newGatewayWithCredentials(t, up, Config{
+			ClientKeys: keys, UpstreamKey: "provider-credential", UpstreamKeyHeader: header,
+		})
+		// The client also names Authorization as a hop-by-hop header, which
+		// must not make the proxy drop the injected one.
+		resp, _ := postWithHeaders(t, gw+"/v1/chat/completions", map[string]string{
+			"Authorization": "Bearer " + key,
+			"X-Api-Key":     "client-credential",
+			"Api-Key":       "client-credential",
+			"Connection":    "Authorization, X-Api-Key",
+		})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%q: status = %d", header, resp.StatusCode)
+		}
+
+		sentIn := "Authorization"
+		if header != "" {
+			sentIn = http.CanonicalHeaderKey(header)
+		}
+		for _, name := range credentialHeaders {
+			wantValue := ""
+			if name == sentIn {
+				wantValue = want
+			}
+			if got := up.seen()[0].Header.Get(name); got != wantValue {
+				t.Errorf("%q: upstream got %s = %q, want %q", header, name, got, wantValue)
+			}
+		}
+		if strings.Contains(logs.String(), "provider-credential") {
+			t.Errorf("%q: the log contains the upstream key", header)
+		}
+	}
+}
+
+func TestInvalidUpstreamKeyIsRejectedAtStartup(t *testing.T) {
+	target := &url.URL{Scheme: "https", Host: "api.example"}
+	for want, cfg := range map[string]Config{
+		"contains whitespace":         {UpstreamKey: "first\nsecond"},
+		"unknown upstream key header": {UpstreamKey: "k", UpstreamKeyHeader: "Cookie"},
+	} {
+		cfg.Upstream = target
+		_, err := New(cfg)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want one containing %q", err, want)
+		}
+		if err != nil && strings.Contains(err.Error(), "second") {
+			t.Errorf("error repeats the key: %v", err)
+		}
+	}
+}
