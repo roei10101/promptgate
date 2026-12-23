@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- HTTPS listener with `-tls-cert-file` and `-tls-key-file`
+  (`PROMPTGATE_TLS_CERT_FILE`, `PROMPTGATE_TLS_KEY_FILE`). Renewed files are
+  picked up without a restart; if they do not load, the previous certificate
+  stays in use.
+
+### Changed
+
+- Errors of the HTTP server itself, such as failed TLS handshakes, are now
+  JSON log lines like everything else.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added

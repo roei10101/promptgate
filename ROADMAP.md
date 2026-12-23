@@ -41,7 +41,7 @@ revised as the design becomes clearer.
 - [x] Inject the upstream credential at the gateway so clients never hold it
 - [x] Rate limiting per client (token bucket)
 - [ ] Token and request budgets per client
-- [ ] TLS listener
+- [x] TLS listener that picks up renewed certificates
 
 ## Milestone 5 — Observability
 

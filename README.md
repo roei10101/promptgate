@@ -379,6 +379,8 @@ file, then the defaults: the first one that is set wins.
 |-------------------|-----------------------------|------------------|------------------------------------------|
 | `-upstream`       | `PROMPTGATE_UPSTREAM`       | — (required)     | Base URL of the LLM API                  |
 | `-listen`         | `PROMPTGATE_LISTEN`         | `127.0.0.1:8080` | Address to listen on                     |
+| `-tls-cert-file`  | `PROMPTGATE_TLS_CERT_FILE`  | — (plain HTTP)   | PEM certificate chain to serve HTTPS with (see below) |
+| `-tls-key-file`   | `PROMPTGATE_TLS_KEY_FILE`   | —                | PEM private key for the certificate      |
 | `-mode`           | `PROMPTGATE_MODE`           | `block`          | `block`, `redact` or `monitor`           |
 | `-detector-modes` | `PROMPTGATE_DETECTOR_MODES` | —                | Per-detector modes, `name=mode,...` (see above) |
 | `-uninspectable`  | `PROMPTGATE_UNINSPECTABLE`  | `reject`         | `reject` or `forward` a JSON body that cannot be inspected |
@@ -415,9 +417,9 @@ underscores; lists and per-detector modes are real JSON arrays and objects:
 }
 ```
 
-[`examples/promptgate.json`](examples/promptgate.json) sets every option. Relative
-file names are looked up next to the config file. Unknown keys,
-wrong types and an empty `allowed_models` list are errors, so a typo cannot
+[`examples/promptgate.json`](examples/promptgate.json) sets every option
+except the two TLS files, which you have to supply. Relative file names are
+looked up next to the config file. Unknown keys, wrong types and an empty `allowed_models` list are errors, so a typo cannot
 quietly leave a policy off.
 
 `promptgate check-config` takes the same flags and environment, runs the
@@ -429,8 +431,27 @@ $ promptgate check-config -config promptgate.json
 configuration is valid: https://api.openai.com, mode redact
 ```
 
-The file is read once at startup; restart the gateway to apply a change. Keep
+The configuration is read once at startup; restart the gateway to apply a change. Keep
 it out of a public repository if it lists canaries.
+
+### HTTPS
+
+Give the gateway a certificate when clients reach it over a network, so that
+prompts and client keys are encrypted on the way:
+
+```sh
+promptgate -upstream https://api.openai.com -listen :8443 \
+  -tls-cert-file tls.crt -tls-key-file tls.key
+```
+
+- The certificate file holds the full chain, the server's own certificate
+  first. TLS 1.2 is the oldest version accepted, and HTTP/2 is available.
+- **Renewals need no restart.** The gateway checks the two files for changes
+  during handshakes, at most every 10 seconds, and logs
+  `TLS certificate reloaded`. If the new files do not load, it logs a warning,
+  keeps the previous certificate and tries again.
+- The port then speaks HTTPS only, `/healthz` included. The metrics listener
+  stays on plain HTTP; keep it on a private address.
 
 ### Health check and logs
 
@@ -486,9 +507,9 @@ clients. Known gaps, most of which are on the roadmap:
 - Only request bodies are scanned for secrets — not headers, URLs or
   responses. Responses are only searched for the canaries you configure.
 - JSON object keys are not scanned, only string values.
-- The gateway listens on plain HTTP, so it binds to loopback by default. Put
-  it behind TLS if you expose it: client keys would otherwise cross the
-  network in the clear.
+- The gateway listens on plain HTTP unless it is given a certificate, so it
+  binds to loopback by default. Without TLS, client keys and prompts cross
+  the network in the clear.
 - Gateway keys are not accepted in the URL (`?key=…`), which some Gemini
   clients use instead of a header.
 - Detection is pattern-based: a secret in an unknown format, or one that is
@@ -512,9 +533,10 @@ internal/auth      client keys: generation, hashing, lookup
 internal/config    the JSON configuration file
 internal/detect    Detector interface, built-in secret detectors, redaction
 internal/ratelimit token bucket per client
+internal/tlscert   the listener certificate and its renewal
 internal/proxy     the gateway handler: JSON inspection + reverse proxy
 web/playground     the detectors compiled to WebAssembly, with a static page
-examples           a configuration file that sets every option
+examples           a configuration file and the files it refers to
 ```
 
 The playground runs the same `internal/detect` code in the browser, so what
