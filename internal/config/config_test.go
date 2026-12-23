@@ -79,6 +79,20 @@ func TestParseKeepsAnAbsoluteAllowFile(t *testing.T) {
 	}
 }
 
+func TestParseResolvesTLSFilesNextToTheConfig(t *testing.T) {
+	got, err := parse([]byte(`{"tls_cert_file": "tls.crt", "tls_key_file": "tls.key"}`), "conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"tls-cert-file": filepath.Join("conf", "tls.crt"),
+		"tls-key-file":  filepath.Join("conf", "tls.key"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	cases := map[string]string{
 		"":                               "file is empty",

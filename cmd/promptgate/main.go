@@ -25,6 +25,7 @@ import (
 	"github.com/roei10101/promptgate/internal/metrics"
 	"github.com/roei10101/promptgate/internal/proxy"
 	"github.com/roei10101/promptgate/internal/ratelimit"
+	"github.com/roei10101/promptgate/internal/tlscert"
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".
@@ -59,6 +60,7 @@ func realMain() int {
 type options struct {
 	configFile    string
 	listen        string
+	tlsCert       *tlscert.Source // nil for plain HTTP
 	metricsAddr   string
 	upstream      *url.URL
 	mode          proxy.Mode
@@ -169,6 +171,18 @@ func newRateLimiter(rate, burst string) (*ratelimit.Limiter, error) {
 	return ratelimit.New(perMinute, size)
 }
 
+// loadTLS reads the certificate for the listener, or returns nil when
+// neither file is set.
+func loadTLS(certFile, keyFile string) (*tlscert.Source, error) {
+	if certFile == "" && keyFile == "" {
+		return nil, nil
+	}
+	if certFile == "" || keyFile == "" {
+		return nil, errors.New("tls-cert-file and tls-key-file must be set together")
+	}
+	return tlscert.Load(certFile, keyFile)
+}
+
 // envKey returns the environment variable behind a flag, e.g.
 // PROMPTGATE_MAX_BODY_BYTES for max-body-bytes.
 func envKey(name string) string {
@@ -228,6 +242,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"JSON configuration file; flags and environment variables override it (env PROMPTGATE_CONFIG)")
 	listen := fs.String("listen", "127.0.0.1:8080",
 		"address to listen on (env PROMPTGATE_LISTEN)")
+	tlsCertFile := fs.String("tls-cert-file", "",
+		"PEM file with the certificate chain to serve HTTPS with; needs -tls-key-file (default: plain HTTP) (env PROMPTGATE_TLS_CERT_FILE)")
+	tlsKeyFile := fs.String("tls-key-file", "",
+		"PEM file with the private key for -tls-cert-file (env PROMPTGATE_TLS_KEY_FILE)")
 	metricsAddr := fs.String("metrics-addr", "",
 		"address for a separate listener that serves Prometheus metrics at /metrics, e.g. 127.0.0.1:9090 (default: off) (env PROMPTGATE_METRICS_ADDR)")
 	upstream := fs.String("upstream", "",
@@ -289,6 +307,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	}
 	opts.upstream = u
 
+	if opts.tlsCert, err = loadTLS(*tlsCertFile, *tlsKeyFile); err != nil {
+		return options{}, err
+	}
 	if opts.mode, err = proxy.ParseMode(*mode); err != nil {
 		return options{}, err
 	}
@@ -470,9 +491,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		ReadHeaderTimeout: 10 * time.Second,
 		// No WriteTimeout: streamed completions can legitimately run long.
 
-		// The server's own errors, such as a panic in a handler, belong in
+		// The server's own errors, such as a failed TLS handshake, belong in
 		// the JSON log too.
 		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+	if opts.tlsCert != nil {
+		srv.TLSConfig = opts.tlsCert.Config(logger)
 	}
 
 	servers := []*http.Server{srv}
@@ -489,9 +513,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 
 	errc := make(chan error, len(servers))
 	for _, s := range servers {
-		go func() { errc <- s.ListenAndServe() }()
+		go func() {
+			if s.TLSConfig != nil {
+				errc <- s.ListenAndServeTLS("", "")
+				return
+			}
+			errc <- s.ListenAndServe()
+		}()
 	}
-	logger.Info("promptgate listening", "version", version, "config", opts.configFile, "listen", opts.listen,
+	logger.Info("promptgate listening", "version", version, "config", opts.configFile, "listen", opts.listen, "tls", opts.tlsCert != nil,
 		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr,
 		"client_keys", opts.clientKeys.Len(), "rate_limited", opts.rateLimiter != nil, "upstream_key", opts.upstreamKey != "")
 	if openCredential(opts) {

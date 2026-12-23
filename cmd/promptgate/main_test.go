@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,6 +178,11 @@ func TestExampleConfigCoversEveryFlag(t *testing.T) {
 		if !isFlag || name == "config" || name == "version" {
 			continue
 		}
+		// The example has to start as it is, and a private key does not
+		// belong in the repository.
+		if name == "tls-cert-file" || name == "tls-key-file" {
+			continue
+		}
 		if _, ok := values[name]; !ok {
 			t.Errorf("examples/promptgate.json does not set %s", name)
 		}
@@ -218,6 +228,8 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"rate limit must be 1 to": {"-upstream", "https://api.example", "-rate-limit", "1000001"},
 		"invalid rate-burst":      {"-upstream", "https://api.example", "-rate-limit", "10", "-rate-burst", "-1"},
 		"has no effect without":   {"-upstream", "https://api.example", "-rate-burst", "10"},
+		"must be set together":    {"-upstream", "https://api.example", "-tls-cert-file", "tls.crt"},
+		"read TLS certificate":    {"-upstream", "https://api.example", "-tls-cert-file", "no.crt", "-tls-key-file", "no.key"},
 		"unknown upstream key":    {"-upstream", "https://api.example", "-upstream-key-header", "Cookie"},
 	}
 	for want, args := range cases {
@@ -481,5 +493,58 @@ func TestOpenCredential(t *testing.T) {
 		if openCredential(options{listen: listen, upstreamKey: "k", clientKeys: &auth.Keys{}}) {
 			t.Errorf("%s: reported although clients are authenticated", listen)
 		}
+	}
+}
+
+func TestRunServesHTTPS(t *testing.T) {
+	// httptest carries a certificate for 127.0.0.1; its key is written out
+	// so that run can load the pair from files.
+	ca := httptest.NewTLSServer(nil)
+	defer ca.Close()
+	pair := ca.TLS.Certificates[0]
+	keyDER, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile := writeFile(t, "tls.crt", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})))
+	keyFile := writeFile(t, "tls.key", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})))
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.Addr().String()
+	free.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"-upstream", "https://api.example",
+			"-listen", addr,
+			"-tls-cert-file", certFile,
+			"-tls-key-file", keyFile,
+		}, env(nil), io.Discard)
+	}()
+
+	client := ca.Client()
+	var resp *http.Response
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if resp, err = client.Get("https://" + addr + "/healthz"); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("no HTTPS answer: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", resp.StatusCode)
+	}
+
+	client.CloseIdleConnections()
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("run returned %v after a clean shutdown", err)
 	}
 }

@@ -27,6 +27,8 @@ type file struct {
 	UpstreamKeyIn *string           `json:"upstream_key_header"`
 	ClientKeys    *string           `json:"client_keys_file"`
 	Listen        *string           `json:"listen"`
+	TLSCert       *string           `json:"tls_cert_file"`
+	TLSKey        *string           `json:"tls_key_file"`
 	MetricsAddr   *string           `json:"metrics_addr"`
 	Mode          *string           `json:"mode"`
 	DetectorModes map[string]string `json:"detector_modes"`
@@ -107,6 +109,8 @@ func parse(data []byte, dir string) (map[string]string, error) {
 		"allow-file":        f.AllowFile,
 		"client-keys-file":  f.ClientKeys,
 		"upstream-key-file": f.UpstreamKey,
+		"tls-cert-file":     f.TLSCert,
+		"tls-key-file":      f.TLSKey,
 	} {
 		if path == nil || *path == "" {
 			continue
