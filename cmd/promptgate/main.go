@@ -469,6 +469,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		// No WriteTimeout: streamed completions can legitimately run long.
+
+		// The server's own errors, such as a panic in a handler, belong in
+		// the JSON log too.
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
 	servers := []*http.Server{srv}
