@@ -30,6 +30,7 @@ type file struct {
 	TLSCert       *string           `json:"tls_cert_file"`
 	TLSKey        *string           `json:"tls_key_file"`
 	MetricsAddr   *string           `json:"metrics_addr"`
+	AuditFile     *string           `json:"audit_file"`
 	Mode          *string           `json:"mode"`
 	DetectorModes map[string]string `json:"detector_modes"`
 	Uninspectable *string           `json:"uninspectable"`
@@ -107,6 +108,7 @@ func parse(data []byte, dir string) (map[string]string, error) {
 	}
 	for name, path := range map[string]*string{
 		"allow-file":        f.AllowFile,
+		"audit-file":        f.AuditFile,
 		"client-keys-file":  f.ClientKeys,
 		"upstream-key-file": f.UpstreamKey,
 		"tls-cert-file":     f.TLSCert,

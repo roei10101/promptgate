@@ -7,6 +7,7 @@
   "rate_burst": 20,
   "listen": "127.0.0.1:8080",
   "metrics_addr": "127.0.0.1:9090",
+  "audit_file": "audit.jsonl",
   "mode": "redact",
   "detector_modes": {
     "private_key": "block",

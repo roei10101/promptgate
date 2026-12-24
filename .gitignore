@@ -4,6 +4,9 @@
 /promptgate
 *.exe
 
+# Written when the example configuration is run
+/examples/audit.jsonl
+
 # Test and coverage output
 *.test
 *.out

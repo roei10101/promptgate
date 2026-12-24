@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/audit"
 	"github.com/roei10101/promptgate/internal/auth"
 	"github.com/roei10101/promptgate/internal/config"
 	"github.com/roei10101/promptgate/internal/detect"
@@ -40,9 +41,17 @@ func realMain() int {
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGHUP)
 	var err error
-	if args := os.Args[1:]; len(args) > 0 && args[0] == "new-key" {
+	args := os.Args[1:]
+	command := ""
+	if len(args) > 0 {
+		command = args[0]
+	}
+	switch command {
+	case "new-key":
 		err = newKey(args[1:], os.Stdout, os.Stderr)
-	} else {
+	case "verify-audit":
+		err = verifyAudit(args[1:], os.Stdout, os.Stderr)
+	default:
 		err = run(ctx, args, os.Getenv, os.Stderr, reload)
 	}
 	if err != nil {
@@ -63,6 +72,7 @@ type options struct {
 	tlsKeyFile    string
 	tlsCert       *tlscert.Source // nil for plain HTTP
 	metricsAddr   string
+	auditFile     string
 	upstream      *url.URL
 	mode          proxy.Mode
 	detectorModes map[string]proxy.Mode
@@ -249,6 +259,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"PEM file with the private key for -tls-cert-file (env PROMPTGATE_TLS_KEY_FILE)")
 	metricsAddr := fs.String("metrics-addr", "",
 		"address for a separate listener that serves Prometheus metrics at /metrics, e.g. 127.0.0.1:9090 (default: off) (env PROMPTGATE_METRICS_ADDR)")
+	auditFile := fs.String("audit-file", "",
+		"file to append a hash-chained record of every request to, see verify-audit (default: off) (env PROMPTGATE_AUDIT_FILE)")
 	upstream := fs.String("upstream", "",
 		"base URL of the LLM API to forward to, required (env PROMPTGATE_UPSTREAM)")
 	mode := fs.String("mode", string(proxy.ModeBlock),
@@ -297,7 +309,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 
 	opts := options{
 		configFile: *configFile, listen: *listen, metricsAddr: *metricsAddr,
-		tlsCertFile: *tlsCertFile, tlsKeyFile: *tlsKeyFile,
+		tlsCertFile: *tlsCertFile, tlsKeyFile: *tlsKeyFile, auditFile: *auditFile,
 	}
 	if *upstream == "" {
 		return options{}, errors.New("an upstream is required: pass -upstream, set PROMPTGATE_UPSTREAM or put it in the config file")
@@ -366,9 +378,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	return opts, nil
 }
 
-// newHandler builds the gateway handler for the options. gwMetrics may be
-// nil.
-func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics) (http.Handler, error) {
+// newHandler builds the gateway handler for the options. gwMetrics and
+// auditLog may be nil.
+func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics, auditLog *audit.Log) (http.Handler, error) {
 	return proxy.New(proxy.Config{
 		Upstream:      opts.upstream,
 		Mode:          opts.mode,
@@ -381,6 +393,7 @@ func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics) (ht
 		MaxBodyBytes:  opts.maxBodyBytes,
 		Logger:        logger,
 		Metrics:       gwMetrics,
+		Audit:         auditLog,
 		ClientKeys:    opts.clientKeys,
 		RateLimiter:   opts.rateLimiter,
 		UpstreamKey:   opts.upstreamKey,
@@ -401,7 +414,7 @@ func checkConfig(ctx context.Context, args []string, getenv func(string) string,
 	if opts.showVersion {
 		return errors.New("check-config does not take -version")
 	}
-	if _, err = newHandler(opts, slog.New(slog.DiscardHandler), nil); err != nil {
+	if _, err = newHandler(opts, slog.New(slog.DiscardHandler), nil, nil); err != nil {
 		return err
 	}
 	if err = checkAddr(ctx, "listen", opts.listen); err != nil {
@@ -432,6 +445,36 @@ func newKey(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(stderr, "key for %s (not stored, copy it now): %s\n", args[0], key)
+	return err
+}
+
+// verifyAudit checks the audit log named in args. Without -head it can only
+// tell that the records it finds belong together, not that none are missing
+// from the end.
+func verifyAudit(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("promptgate verify-audit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	head := fs.String("head", "", "hash that must be in the log, from an earlier check or the gateway's own log")
+	fs.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, "usage: promptgate verify-audit [-head hash] <file>")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: promptgate verify-audit [-head hash] <file>")
+	}
+	f, err := os.Open(fs.Arg(0))
+	if err != nil {
+		return fmt.Errorf("read audit log: %w", err)
+	}
+	defer f.Close()
+	records, last, err := audit.Verify(f, strings.ToLower(*head))
+	if err != nil {
+		return fmt.Errorf("audit log %s: %w (intact records: %d)", fs.Arg(0), err, records)
+	}
+	_, err = fmt.Fprintf(stdout, "%d records, chain intact, head %s\n", records, last)
 	return err
 }
 
@@ -478,7 +521,7 @@ func logAttrs(opts options) []any {
 		"detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable),
 		"pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow),
 		"allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),
-		"metrics_addr", opts.metricsAddr, "client_keys", opts.clientKeys.Len(),
+		"metrics_addr", opts.metricsAddr, "audit_file", opts.auditFile, "client_keys", opts.clientKeys.Len(),
 		"rate_limited", opts.rateLimiter != nil, "upstream_key", opts.upstreamKey != "",
 	}
 }
@@ -507,6 +550,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	if err != nil {
 		return err
 	}
+
+	defer gw.close()
 
 	srv := &http.Server{
 		Addr:              opts.listen,

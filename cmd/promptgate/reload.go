@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync/atomic"
 
+	"github.com/roei10101/promptgate/internal/audit"
 	"github.com/roei10101/promptgate/internal/metrics"
 	"github.com/roei10101/promptgate/internal/proxy"
 )
@@ -20,6 +21,7 @@ type gateway struct {
 
 	metrics *proxy.Metrics      // nil without a metrics listener
 	reloads *metrics.CounterVec // nil without a metrics listener
+	audit   *audit.Log          // nil without an audit file
 
 	opts    options // only touched by newGateway and reload
 	current atomic.Pointer[http.Handler]
@@ -36,12 +38,48 @@ func newGateway(opts options, args []string, getenv func(string) string, logger 
 		g.reloads.Add(0, "success")
 		g.reloads.Add(0, "error")
 	}
-	handler, err := newHandler(opts, logger, g.metrics)
+	if opts.auditFile != "" {
+		var err error
+		if g.audit, err = openAudit(opts.auditFile, logger); err != nil {
+			return nil, err
+		}
+	}
+	handler, err := newHandler(opts, logger, g.metrics, g.audit)
 	if err != nil {
+		g.close()
 		return nil, err
 	}
 	g.current.Store(&handler)
 	return g, nil
+}
+
+// openAudit opens the audit log and notes where its chain stands in the
+// ordinary log. That copy of the hash is what a later check of the file can be
+// held against.
+func openAudit(path string, logger *slog.Logger) (*audit.Log, error) {
+	l, dropped, err := audit.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if dropped > 0 {
+		logger.Warn("removed an unfinished record from the end of the audit log", "file", path, "bytes", dropped)
+	}
+	records, head := l.Head()
+	logger.Info("audit log opened", "file", path, "records", records, "head", head)
+	return l, nil
+}
+
+// close releases what the gateway holds, once no request is running.
+func (g *gateway) close() {
+	if g.audit == nil {
+		return
+	}
+	records, head := g.audit.Head()
+	if err := g.audit.Close(); err != nil {
+		g.logger.Error("cannot close the audit log", "file", g.opts.auditFile, "error", err.Error())
+		return
+	}
+	g.logger.Info("audit log closed", "file", g.opts.auditFile, "records", records, "head", head)
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -62,8 +100,9 @@ func (g *gateway) reload() {
 	for _, name := range restartOnly(g.opts, opts) {
 		g.logger.Warn("this setting changed but only applies after a restart", "setting", name)
 	}
-	// What the listeners use stays as it is, also for the next comparison.
+	// What the listeners and the audit log use stays as it is, also for the next comparison.
 	opts.listen, opts.metricsAddr = g.opts.listen, g.opts.metricsAddr
+	opts.auditFile = g.opts.auditFile
 	opts.tlsCert, opts.tlsCertFile, opts.tlsKeyFile = g.opts.tlsCert, g.opts.tlsCertFile, g.opts.tlsKeyFile
 
 	g.opts = opts
@@ -83,7 +122,7 @@ func (g *gateway) load() (options, http.Handler, error) {
 		// A new limiter would hand every client a full burst.
 		opts.rateLimiter = g.opts.rateLimiter
 	}
-	handler, err := newHandler(opts, g.logger, g.metrics)
+	handler, err := newHandler(opts, g.logger, g.metrics, g.audit)
 	if err != nil {
 		return options{}, nil, err
 	}
@@ -97,12 +136,13 @@ func (g *gateway) countReload(result string) {
 }
 
 // restartOnly names the settings that differ between two configurations but
-// belong to the listeners, which a reload does not touch.
+// belong to the listeners or the audit log, which a reload does not touch.
 func restartOnly(before, after options) []string {
 	var names []string
 	for _, s := range []struct{ name, before, after string }{
 		{"listen", before.listen, after.listen},
 		{"metrics-addr", before.metricsAddr, after.metricsAddr},
+		{"audit-file", before.auditFile, after.auditFile},
 		{"tls-cert-file", before.tlsCertFile, after.tlsCertFile},
 		{"tls-key-file", before.tlsKeyFile, after.tlsKeyFile},
 	} {
