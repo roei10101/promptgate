@@ -28,9 +28,6 @@ import (
 	"github.com/roei10101/promptgate/internal/tlscert"
 )
 
-// version is overridden at build time with -ldflags "-X main.version=...".
-var version = "dev"
-
 func main() {
 	os.Exit(realMain())
 }

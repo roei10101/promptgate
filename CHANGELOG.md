@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Errors of the HTTP server itself, such as failed TLS handshakes, are now
   JSON log lines like everything else.
 
+### Fixed
+
+- `promptgate -version` prints the module version when installed with
+  `go install`, instead of `dev`.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
