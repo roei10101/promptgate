@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,14 +35,6 @@ func ParseCanaryMode(s string) (CanaryMode, error) {
 // errCanaryLeak stops copying a response that was already partly sent when
 // a canary turns up in it; the reverse proxy then aborts the connection.
 var errCanaryLeak = errors.New("response contains a system-prompt canary")
-
-type responseHeaderKey struct{}
-
-// withResponseHeader lets the response hook reach the header that will be
-// sent to the client, to replace the action recorded for the request.
-func withResponseHeader(r *http.Request, h http.Header) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), responseHeaderKey{}, h))
-}
 
 // scanResponse is the reverse proxy's ModifyResponse hook when canaries are
 // configured. Bodies up to MaxBodyBytes are read in full and withheld when
@@ -109,6 +100,7 @@ func (g *gateway) unscannableResponse(resp *http.Response, reason string) error 
 
 func (g *gateway) logCanaryLeak(resp *http.Response, streamed bool) {
 	r := resp.Request
+	recorderOf(r.Context()).canaryLeak = true
 	g.cfg.Logger.Warn("system-prompt canary in response", "request_id", RequestID(r.Context()),
 		"action", string(g.cfg.CanaryMode), "method", r.Method, "path", r.URL.Path,
 		"status", resp.StatusCode, "streamed", streamed)
@@ -126,9 +118,10 @@ func (g *gateway) withholdResponse(resp *http.Response, kind, message string) {
 	if kind == "promptgate_uninspectable" {
 		action = "rejected"
 	}
-	if h, ok := ctx.Value(responseHeaderKey{}).(http.Header); ok {
-		h.Set(ActionHeader, action)
-	}
+	// The recorder's header is the one sent to the client.
+	rec := recorderOf(ctx)
+	rec.errorType = kind
+	rec.Header().Set(ActionHeader, action)
 	resp.StatusCode = http.StatusBadGateway
 	resp.Status = strconv.Itoa(http.StatusBadGateway) + " " + http.StatusText(http.StatusBadGateway)
 	resp.Header = http.Header{"Content-Type": {"application/json"}}

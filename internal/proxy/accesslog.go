@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -17,6 +18,26 @@ type statusRecorder struct {
 	status int
 	bytes  int64
 	client string // name of the authenticated client, if any
+
+	// What the gateway decided, for the audit log.
+	errorType  string
+	violations []Violation
+	canaryLeak bool
+}
+
+type recorderKey struct{}
+
+// withRecorder lets code that only sees the request, such as the hooks of the
+// reverse proxy, reach the recorder of its response.
+func withRecorder(r *http.Request, rec *statusRecorder) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), recorderKey{}, rec))
+}
+
+// recorderOf returns the recorder that ServeHTTP put in ctx, which it does for
+// every request.
+func recorderOf(ctx context.Context) *statusRecorder {
+	rec, _ := ctx.Value(recorderKey{}).(*statusRecorder)
+	return rec
 }
 
 func (s *statusRecorder) WriteHeader(code int) {
@@ -47,7 +68,7 @@ func (s *statusRecorder) Flush() {
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // logAccess writes one line per request once the response is complete, and
-// records the request in the metrics.
+// records the request in the metrics and the audit log.
 //
 // The query string is left out on purpose: some clients put API keys in it.
 // Health checks are logged at debug level so frequent probes do not drown
@@ -66,6 +87,7 @@ func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Tim
 		// Health probes are left out of the metrics too: they would skew
 		// the request rate and the latency histogram.
 		g.cfg.Metrics.observeRequest(status, rec.Header().Get(ActionHeader), elapsed)
+		g.audit(r, rec, status)
 	}
 	attrs := []slog.Attr{
 		slog.String("request_id", RequestID(r.Context())),

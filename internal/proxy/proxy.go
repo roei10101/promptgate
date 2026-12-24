@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/roei10101/promptgate/internal/audit"
 	"github.com/roei10101/promptgate/internal/auth"
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/ratelimit"
@@ -163,6 +164,8 @@ type Config struct {
 	Logger *slog.Logger
 	// Metrics, when set, counts requests, findings and upstream errors.
 	Metrics *Metrics
+	// Audit, when set, gets a record of every request except health checks.
+	Audit *audit.Log
 }
 
 type gateway struct {
@@ -263,6 +266,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r, id := withRequestID(r)
 	rec := &statusRecorder{ResponseWriter: w}
 	w = rec
+	r = withRecorder(r, rec)
 	defer g.logAccess(r, rec, start)
 	w.Header().Set(RequestIDHeader, id)
 
@@ -287,9 +291,6 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if done := g.inspect(w, r); done {
 			return
 		}
-	}
-	if len(g.cfg.Canaries) > 0 {
-		r = withResponseHeader(r, w.Header())
 	}
 	g.proxy.ServeHTTP(w, r)
 }
@@ -353,6 +354,7 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		}
 	} else if len(violations) > 0 {
 		sortViolations(violations)
+		recorderOf(r.Context()).violations = violations
 		action, blocking := g.decide(violations)
 		g.cfg.Metrics.observeFindings(violations, g.modeFor)
 		g.cfg.Logger.Warn("sensitive data in request", "request_id", RequestID(r.Context()),
@@ -489,6 +491,7 @@ type errorDetail struct {
 // clients already know how to surface. The request ID is included so a user
 // who reports an error can be matched to the gateway's log lines.
 func writeError(w http.ResponseWriter, r *http.Request, status int, kind, message string, findings []Violation) {
+	recorderOf(r.Context()).errorType = kind
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(errorBody{Error: errorDetail{
