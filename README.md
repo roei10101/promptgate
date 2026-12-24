@@ -519,6 +519,11 @@ sum(rate(promptgate_requests_total{action="blocked"}[5m]))
   / sum(rate(promptgate_requests_total[5m]))
 ```
 
+[`examples/grafana-dashboard.json`](examples/grafana-dashboard.json) is a
+Grafana dashboard over all of these: requests by action, findings by detector,
+latency percentiles and reloads. Import it under *Dashboards → New → Import*
+and pick your Prometheus data source at the top.
+
 ## Limitations
 
 promptgate currently protects against *accidental* leaks by well-behaved

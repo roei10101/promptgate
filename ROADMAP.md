@@ -47,7 +47,7 @@ revised as the design becomes clearer.
 
 - [x] Prometheus metrics endpoint (requests, findings by detector, latency histograms, upstream errors)
 - [ ] Audit log as a separate tamper-evident JSONL stream (hash-chained)
-- [ ] Example Grafana dashboard
+- [x] Example Grafana dashboard
 - [ ] OpenTelemetry traces
 
 ## Milestone 6 — Packaging and deployment

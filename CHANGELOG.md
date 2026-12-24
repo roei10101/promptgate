@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SIGHUP` reloads the configuration file and the files it names without
   dropping requests. An invalid configuration is logged and the previous one
   stays in effect. `promptgate_config_reloads_total` counts both outcomes.
+- An example Grafana dashboard for the metrics
+  (`examples/grafana-dashboard.json`).
 
 ### Changed
 
