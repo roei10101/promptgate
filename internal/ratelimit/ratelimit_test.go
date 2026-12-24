@@ -107,3 +107,27 @@ func TestNewRejectsOutOfRangeValues(t *testing.T) {
 		t.Error("first request refused at the limits")
 	}
 }
+
+func TestSameLimits(t *testing.T) {
+	limiter := func(perMinute, burst int) *Limiter {
+		l, _ := newTestLimiter(t, perMinute, burst)
+		return l
+	}
+	tests := []struct {
+		name string
+		a, b *Limiter
+		want bool
+	}{
+		{"equal", limiter(60, 5), limiter(60, 5), true},
+		{"other rate", limiter(60, 5), limiter(30, 5), false},
+		{"other burst", limiter(60, 5), limiter(60, 6), false},
+		{"limit turned off", limiter(60, 5), nil, false},
+		{"limit turned on", nil, limiter(60, 5), false},
+		{"both off", nil, nil, true},
+	}
+	for _, tt := range tests {
+		if got := tt.a.SameLimits(tt.b); got != tt.want {
+			t.Errorf("%s: SameLimits = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

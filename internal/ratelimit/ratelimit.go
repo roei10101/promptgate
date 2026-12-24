@@ -44,6 +44,15 @@ func New(perMinute, burst int) (*Limiter, error) {
 	}, nil
 }
 
+// SameLimits reports whether l and other enforce the same rate and burst.
+// Either may be nil, which stands for no limit.
+func (l *Limiter) SameLimits(other *Limiter) bool {
+	if l == nil || other == nil {
+		return l == other
+	}
+	return l.interval == other.interval && l.depth == other.depth
+}
+
 // Allow takes one request from client's bucket. When the bucket is empty it
 // returns false and how long to wait for the next request; refused requests
 // cost nothing, so a client that keeps retrying is not locked out.
