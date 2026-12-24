@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -287,5 +288,20 @@ func TestEventGeneratedText(t *testing.T) {
 		if got := string(eventGeneratedText([]byte(ev))); got != want {
 			t.Errorf("eventGeneratedText(%q) = %q, want %q", ev, got, want)
 		}
+	}
+}
+
+// Some servers send a short stream in one piece, with a Content-Length that
+// is wrong once the gateway replaces an event.
+func TestStreamWithContentLengthIsStoppedCleanly(t *testing.T) {
+	event := "data: {\"delta\":" + jsonString(testCanary) + "}\n\n"
+	gw, _ := canaryGateway(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Length", strconv.Itoa(len(event)))
+		_, _ = io.WriteString(w, event)
+	}, Config{Canaries: []string{testCanary}})
+	_, body := post(t, gw+"/v1/chat/completions", "application/json", chatBody("hi"))
+	if !strings.HasPrefix(body, "event: error\n") || !strings.HasSuffix(body, "}\n\n") {
+		t.Errorf("got %q, want the whole error event", body)
 	}
 }

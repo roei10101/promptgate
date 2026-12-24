@@ -54,6 +54,11 @@ func (g *gateway) scanResponse(resp *http.Response) error {
 	}
 	if isEventStream(resp.Header.Get("Content-Type")) {
 		resp.Body = g.newEventGuard(resp)
+		if g.cfg.CanaryMode == CanaryBlock {
+			// The error event that may end the stream changes its length.
+			resp.Header.Del("Content-Length")
+			resp.ContentLength = -1
+		}
 		return nil
 	}
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
