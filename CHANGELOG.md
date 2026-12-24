@@ -13,8 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`PROMPTGATE_TLS_CERT_FILE`, `PROMPTGATE_TLS_KEY_FILE`). Renewed files are
   picked up without a restart; if they do not load, the previous certificate
   stays in use.
+- `SIGHUP` reloads the configuration file and the files it names without
+  dropping requests. An invalid configuration is logged and the previous one
+  stays in effect. `promptgate_config_reloads_total` counts both outcomes.
 
 ### Changed
+
+- `SIGHUP` no longer ends the process.
 
 - Errors of the HTTP server itself, such as failed TLS handshakes, are now
   JSON log lines like everything else.

@@ -367,8 +367,8 @@ listed under one name share one allowance.
   request does not reach the upstream. `X-Promptgate-Action: rejected` tells
   it apart from the provider's own `429`.
 - Every authenticated request counts, even one that is then blocked. The
-  counters are in memory: they start fresh on a restart, and several gateway
-  replicas each apply the limit on their own.
+  counters are in memory: they survive a reload but start fresh on a restart,
+  and several gateway replicas each apply the limit on their own.
 
 ## Configuration
 
@@ -431,8 +431,32 @@ $ promptgate check-config -config promptgate.json
 configuration is valid: https://api.openai.com, mode redact
 ```
 
-The configuration is read once at startup; restart the gateway to apply a change. Keep
-it out of a public repository if it lists canaries.
+Keep the file out of a public repository if it lists canaries.
+
+### Reloading
+
+Send `SIGHUP` to apply a change without dropping requests:
+
+```sh
+promptgate check-config -config promptgate.json && kill -HUP "$(pidof promptgate)"
+```
+
+- The configuration file is read again together with the files it names, so
+  this is also how to revoke a client key or rotate the provider key. Flags
+  and environment variables keep their values from startup and still win.
+- Requests in progress, streamed ones included, finish under the settings
+  they started with.
+- If anything is invalid, the gateway logs
+  `cannot reload the configuration, keeping the previous one` and goes on as
+  before.
+- `listen`, `metrics_addr` and the two TLS file names only change with a
+  restart; a reload that would change them logs a warning and applies the
+  rest. The contents of the TLS files are picked up on their own, see
+  [HTTPS](#https).
+- Clients keep their rate-limit usage unless the limit itself changed.
+- In Docker, use `docker kill --signal HUP <container>`; in a systemd unit,
+  `ExecReload=/bin/kill -HUP $MAINPID`. Windows has no `SIGHUP`, so a restart
+  is needed there.
 
 ### HTTPS
 
@@ -483,6 +507,7 @@ to the upstream like any other path.
 | `promptgate_findings_total` | counter | `detector`, `mode` that applied to it |
 | `promptgate_upstream_errors_total` | counter | — |
 | `promptgate_canary_leaks_total` | counter | `mode`, `streamed` |
+| `promptgate_config_reloads_total` | counter | `result` (`success` or `error`) |
 | `promptgate_request_duration_seconds` | histogram | — (includes streamed responses) |
 
 Label values come from fixed sets, never from request content, so a client

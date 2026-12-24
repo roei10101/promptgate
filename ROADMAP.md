@@ -33,7 +33,7 @@ revised as the design becomes clearer.
 - [ ] Multiple upstreams with path- or host-based routing
 - [ ] Policies per route and per client
 - [x] Model allow-list (reject requests for models that are not approved)
-- [ ] Hot reload of configuration on SIGHUP
+- [x] Hot reload of configuration on SIGHUP
 
 ## Milestone 4 — Access control and limits
 
