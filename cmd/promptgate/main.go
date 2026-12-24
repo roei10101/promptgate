@@ -37,11 +37,13 @@ func main() {
 func realMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	reload := make(chan os.Signal, 1)
+	signal.Notify(reload, syscall.SIGHUP)
 	var err error
 	if args := os.Args[1:]; len(args) > 0 && args[0] == "new-key" {
 		err = newKey(args[1:], os.Stdout, os.Stderr)
 	} else {
-		err = run(ctx, args, os.Getenv, os.Stderr)
+		err = run(ctx, args, os.Getenv, os.Stderr, reload)
 	}
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -57,6 +59,8 @@ func realMain() int {
 type options struct {
 	configFile    string
 	listen        string
+	tlsCertFile   string
+	tlsKeyFile    string
 	tlsCert       *tlscert.Source // nil for plain HTTP
 	metricsAddr   string
 	upstream      *url.URL
@@ -291,7 +295,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		return options{}, err
 	}
 
-	opts := options{configFile: *configFile, listen: *listen, metricsAddr: *metricsAddr}
+	opts := options{
+		configFile: *configFile, listen: *listen, metricsAddr: *metricsAddr,
+		tlsCertFile: *tlsCertFile, tlsKeyFile: *tlsKeyFile,
+	}
 	if *upstream == "" {
 		return options{}, errors.New("an upstream is required: pass -upstream, set PROMPTGATE_UPSTREAM or put it in the config file")
 	}
@@ -455,7 +462,30 @@ func checkAddr(ctx context.Context, name, addr string) error {
 	return nil
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+// warnOpenCredential logs a warning if openCredential applies to opts.
+func warnOpenCredential(logger *slog.Logger, opts options) {
+	if openCredential(opts) {
+		logger.Warn("anyone who can reach this address can use the upstream key: set -client-keys-file", "listen", opts.listen)
+	}
+}
+
+// logAttrs describes the settings in effect for the log. Values that are
+// secrets, or would help to get around the policy, are only counted.
+func logAttrs(opts options) []any {
+	return []any{
+		"config", opts.configFile, "listen", opts.listen, "tls", opts.tlsCert != nil,
+		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode),
+		"detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable),
+		"pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow),
+		"allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),
+		"metrics_addr", opts.metricsAddr, "client_keys", opts.clientKeys.Len(),
+		"rate_limited", opts.rateLimiter != nil, "upstream_key", opts.upstreamKey != "",
+	}
+}
+
+// run serves the gateway until ctx is done. Every value received from reload
+// makes it read its configuration again.
+func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, reload <-chan os.Signal) error {
 	if len(args) > 0 && args[0] == "check-config" {
 		return checkConfig(ctx, args[1:], getenv, stderr)
 	}
@@ -469,22 +499,18 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	}
 
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
-	var (
-		registry  *metrics.Registry
-		gwMetrics *proxy.Metrics
-	)
+	var registry *metrics.Registry
 	if opts.metricsAddr != "" {
 		registry = metrics.NewRegistry()
-		gwMetrics = proxy.NewMetrics(registry)
 	}
-	handler, err := newHandler(opts, logger, gwMetrics)
+	gw, err := newGateway(opts, args, getenv, logger, registry)
 	if err != nil {
 		return err
 	}
 
 	srv := &http.Server{
 		Addr:              opts.listen,
-		Handler:           handler,
+		Handler:           gw,
 		ReadHeaderTimeout: 10 * time.Second,
 		// No WriteTimeout: streamed completions can legitimately run long.
 
@@ -518,19 +544,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 			errc <- s.ListenAndServe()
 		}()
 	}
-	logger.Info("promptgate listening", "version", version, "config", opts.configFile, "listen", opts.listen, "tls", opts.tlsCert != nil,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode), "detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable), "pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow), "allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode), "metrics_addr", opts.metricsAddr,
-		"client_keys", opts.clientKeys.Len(), "rate_limited", opts.rateLimiter != nil, "upstream_key", opts.upstreamKey != "")
-	if openCredential(opts) {
-		logger.Warn("anyone who can reach this address can use the upstream key: set -client-keys-file", "listen", opts.listen)
-	}
+	logger.Info("promptgate listening", append([]any{"version", version}, logAttrs(opts)...)...)
+	warnOpenCredential(logger, opts)
 
-	var runErr error
-	select {
-	case runErr = <-errc:
-		// One listener failed (e.g. its address is taken): stop the other
-		// one too rather than run half-configured.
-	case <-ctx.Done():
+	runErr := serve(ctx, gw, reload, errc)
+	if runErr == nil {
 		logger.Info("shutting down")
 	}
 
@@ -542,4 +560,20 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		}
 	}
 	return runErr
+}
+
+// serve applies reloads until ctx is done or a listener fails. If one
+// listener fails, for example because its address is taken, the caller stops
+// the other one too rather than run half-configured.
+func serve(ctx context.Context, gw *gateway, reload <-chan os.Signal, errc <-chan error) error {
+	for {
+		select {
+		case err := <-errc:
+			return err
+		case <-ctx.Done():
+			return nil
+		case <-reload:
+			gw.reload()
+		}
+	}
 }

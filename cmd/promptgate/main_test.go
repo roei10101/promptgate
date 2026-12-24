@@ -243,7 +243,7 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 func TestCheckConfig(t *testing.T) {
 	var out strings.Builder
 	path := writeConfig(t, `{"upstream": "https://user:hunter2@api.example", "mode": "redact"}`)
-	if err := run(t.Context(), []string{"check-config", "-config", path}, env(nil), &out); err != nil {
+	if err := run(t.Context(), []string{"check-config", "-config", path}, env(nil), &out, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "configuration is valid") || !strings.Contains(out.String(), "mode redact") {
@@ -263,7 +263,7 @@ func TestCheckConfigReportsWhatWouldFailAtStartup(t *testing.T) {
 		"invalid metrics-addr": `{"upstream": "https://api.example", "metrics_addr": ":99999"}`,
 	}
 	for want, doc := range cases {
-		err := run(t.Context(), []string{"check-config", "-config", writeConfig(t, doc)}, env(nil), io.Discard)
+		err := run(t.Context(), []string{"check-config", "-config", writeConfig(t, doc)}, env(nil), io.Discard, nil)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want one containing %q", doc, err, want)
 		}
@@ -272,7 +272,7 @@ func TestCheckConfigReportsWhatWouldFailAtStartup(t *testing.T) {
 
 func TestVersionDoesNotNeedAnUpstream(t *testing.T) {
 	var out strings.Builder
-	if err := run(t.Context(), []string{"-version"}, env(nil), &out); err != nil {
+	if err := run(t.Context(), []string{"-version"}, env(nil), &out, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "promptgate "+version) {
@@ -324,7 +324,7 @@ func TestInjectionDetectorsOnlyWithFlag(t *testing.T) {
 
 	// A per-detector mode may name them once the flag is on.
 	err := run(t.Context(), []string{"-upstream", "https://api.example", "-injection", "true",
-		"-detector-modes", "prompt_injection_role_tag=monitor", "-listen", "bad-address"}, env(nil), io.Discard)
+		"-detector-modes", "prompt_injection_role_tag=monitor", "-listen", "bad-address"}, env(nil), io.Discard, nil)
 	if err == nil || !strings.Contains(err.Error(), "bad-address") {
 		t.Errorf("error = %v, want the gateway to get as far as listening", err)
 	}
@@ -332,7 +332,7 @@ func TestInjectionDetectorsOnlyWithFlag(t *testing.T) {
 
 func TestDetectorModeForADisabledDetectorFailsAtStartup(t *testing.T) {
 	err := run(t.Context(), []string{"-upstream", "https://api.example", "-detector-modes", "email_address=redact"},
-		env(nil), io.Discard)
+		env(nil), io.Discard, nil)
 	if err == nil || !strings.Contains(err.Error(), "email_address") {
 		t.Errorf("error = %v, want one naming the disabled detector", err)
 	}
@@ -398,7 +398,7 @@ func TestRunStopsWhenTheMetricsListenerFails(t *testing.T) {
 			"-upstream", "https://api.example",
 			"-listen", "127.0.0.1:0",
 			"-metrics-addr", taken.Addr().String(),
-		}, env(nil), io.Discard)
+		}, env(nil), io.Discard, nil)
 	}()
 	select {
 	case err := <-done:
@@ -524,7 +524,7 @@ func TestRunServesHTTPS(t *testing.T) {
 			"-listen", addr,
 			"-tls-cert-file", certFile,
 			"-tls-key-file", keyFile,
-		}, env(nil), io.Discard)
+		}, env(nil), io.Discard, nil)
 	}()
 
 	client := ca.Client()
