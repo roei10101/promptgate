@@ -15,7 +15,7 @@ credentials** — before they leave your network.
                    │
                    ├─ scan every string in the JSON body
                    ├─ block (403) · redact · monitor
-                   └─ structured audit log (never the secret itself)
+                   └─ tamper-evident audit log (never the secret itself)
 ```
 
 **Try it in your browser:** [promptgate.roeiduenyas.dev](https://promptgate.roeiduenyas.dev)
@@ -397,6 +397,7 @@ file, then the defaults: the first one that is set wins.
 | `-upstream-key-file` | `PROMPTGATE_UPSTREAM_KEY_FILE` | — (client's own) | File with the provider key to send upstream (see above) |
 | `-upstream-key-header` | `PROMPTGATE_UPSTREAM_KEY_HEADER` | `Authorization` | Header that carries the provider key |
 | `-metrics-addr`   | `PROMPTGATE_METRICS_ADDR`   | — (off)          | Separate listener for Prometheus metrics (see below) |
+| `-audit-file`     | `PROMPTGATE_AUDIT_FILE`     | — (off)          | File for the hash-chained audit log (see below) |
 | `-config`         | `PROMPTGATE_CONFIG`         | —                | JSON configuration file (see below)      |
 | `-version`        |                             |                  | Print the version and exit               |
 
@@ -449,8 +450,8 @@ promptgate check-config -config promptgate.json && kill -HUP "$(pidof promptgate
 - If anything is invalid, the gateway logs
   `cannot reload the configuration, keeping the previous one` and goes on as
   before.
-- `listen`, `metrics_addr` and the two TLS file names only change with a
-  restart; a reload that would change them logs a warning and applies the
+- `listen`, `metrics_addr`, `audit_file` and the two TLS file names only change
+  with a restart; a reload that would change them logs a warning and applies the
   rest. The contents of the TLS files are picked up on their own, see
   [HTTPS](#https).
 - Clients keep their rate-limit usage unless the limit itself changed.
@@ -493,6 +494,58 @@ Every request gets one `request` line with its status, response size and
 duration. The query string is never logged, since some clients put API keys
 in it, and `GET /healthz` is logged at debug level so probes do not flood the
 log.
+
+### Audit log
+
+The log on stderr is for operating the gateway. To be able to show later who
+sent what kind of data, and that nobody edited the answer, give it a file for
+a separate audit log:
+
+```sh
+promptgate -upstream https://api.openai.com -audit-file audit.jsonl
+```
+
+Every request except `/healthz` adds one JSON line when it is finished,
+allowed ones included (wrapped here):
+
+```json
+{"seq":2,"time":"2026-12-25T01:02:03.4Z","prev":"82d1…","request_id":"6f1c…","client":"billing",
+ "method":"POST","path":"/v1/chat/completions","status":403,"action":"blocked",
+ "error":"promptgate_blocked","detectors":["aws_access_key_id"],"findings":1,"hash":"c04b…"}
+```
+
+`action` has the values of `X-Promptgate-Action`, or `none`. Like the log on
+stderr, a record names detectors and never holds prompt text or the query
+string.
+
+Each record contains the hash of the one before it, so a record that is
+changed, removed or moved breaks the chain. `verify-audit` checks it and exits
+with status 1 at the first problem:
+
+```console
+$ promptgate verify-audit audit.jsonl
+1204 records, chain intact, head 5b0e…
+$ promptgate verify-audit edited.jsonl
+promptgate: audit log edited.jsonl: line 17: the record does not match its hash (intact records: 16)
+```
+
+**What the chain cannot show by itself:** someone who can write the file can
+also cut records off its end, or change one and compute every hash after it
+again. Keep a hash somewhere they cannot reach and check against it:
+`verify-audit -head <hash>` fails when that hash is no longer in the log. The
+gateway writes the current one to stderr when it starts and stops (`audit log
+opened`, `audit log closed`), so shipping that log to another machine is
+enough.
+
+- `hash` is the SHA-256 of the line without its `,"hash":"…"` part, so other
+  tools can check it too.
+- The gateway continues an existing log after a restart. It refuses to start
+  if the last record is damaged, and removes a half-written line that a crash
+  left behind, with a warning.
+- If a record cannot be written, for example on a full disk, the gateway logs
+  `cannot write to the audit log` and **keeps serving**. Alert on that message.
+- One file belongs to one gateway. To rotate, move the file away while the
+  gateway is stopped; the next start begins a new chain.
 
 ### Metrics
 
@@ -559,6 +612,7 @@ Layout:
 
 ```
 cmd/promptgate     command-line entry point, flags, graceful shutdown
+internal/audit     the hash-chained audit log and its verification
 internal/auth      client keys: generation, hashing, lookup
 internal/config    the JSON configuration file
 internal/detect    Detector interface, built-in secret detectors, redaction

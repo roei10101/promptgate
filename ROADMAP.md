@@ -46,7 +46,7 @@ revised as the design becomes clearer.
 ## Milestone 5 — Observability
 
 - [x] Prometheus metrics endpoint (requests, findings by detector, latency histograms, upstream errors)
-- [ ] Audit log as a separate tamper-evident JSONL stream (hash-chained)
+- [x] Audit log as a separate tamper-evident JSONL stream (hash-chained)
 - [x] Example Grafana dashboard
 - [ ] OpenTelemetry traces
 

@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays in effect. `promptgate_config_reloads_total` counts both outcomes.
 - An example Grafana dashboard for the metrics
   (`examples/grafana-dashboard.json`).
+- Audit log with `-audit-file` (`PROMPTGATE_AUDIT_FILE`): one JSON line per
+  request with the client, the action taken and the detectors that matched.
+  Records are hash-chained, and `promptgate verify-audit` finds the first one
+  that was changed, removed or moved.
 
 ### Changed
 
