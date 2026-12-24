@@ -104,6 +104,23 @@ func TestMetricsCountUpstreamErrors(t *testing.T) {
 	}
 }
 
+// increase() and rate() miss the first event of a series that did not exist
+// before it.
+func TestRareEventsAreExportedBeforeTheFirstOne(t *testing.T) {
+	reg := metrics.NewRegistry()
+	NewMetrics(reg)
+	out := scrape(t, reg)
+	for _, want := range []string{
+		"promptgate_upstream_errors_total 0\n",
+		`promptgate_canary_leaks_total{mode="block",streamed="false"} 0` + "\n",
+		`promptgate_canary_leaks_total{mode="monitor",streamed="true"} 0` + "\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 func TestMetricsHandlerMethods(t *testing.T) {
 	srv := httptest.NewServer(Handler(metrics.NewRegistry()))
 	defer srv.Close()

@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `promptgate_upstream_errors_total` and `promptgate_canary_leaks_total` are
+  exported as 0 from the start. They used to appear with the first event, and
+  Prometheus' `increase()` and `rate()` do not see that one.
 - `promptgate -version` prints the module version when installed with
   `go install`, instead of `dev`.
 

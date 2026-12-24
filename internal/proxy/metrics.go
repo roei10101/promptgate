@@ -24,7 +24,7 @@ type Metrics struct {
 // names), never from request data, so a client cannot blow up the number
 // of series.
 func NewMetrics(r *metrics.Registry) *Metrics {
-	return &Metrics{
+	m := &Metrics{
 		requests: r.NewCounterVec("promptgate_requests_total",
 			"Requests handled, by response status code and the action the gateway took (none when it did not act).",
 			"code", "action"),
@@ -40,6 +40,15 @@ func NewMetrics(r *metrics.Registry) *Metrics {
 			"Time from receiving a request to finishing its response, including streamed responses.",
 			metrics.DefaultDurationBuckets),
 	}
+	// Rare events start at 0 instead of being absent until the first one:
+	// Prometheus sees no increase in a series that appears with the value 1.
+	m.upstreamErrors.Add(0)
+	for _, mode := range []CanaryMode{CanaryBlock, CanaryMonitor} {
+		for _, streamed := range []bool{false, true} {
+			m.canaryLeaks.Add(0, string(mode), strconv.FormatBool(streamed))
+		}
+	}
+	return m
 }
 
 // actions the gateway reports in the ActionHeader; anything else is

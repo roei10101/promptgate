@@ -33,6 +33,8 @@ func newGateway(opts options, args []string, getenv func(string) string, logger 
 		g.metrics = proxy.NewMetrics(registry)
 		g.reloads = registry.NewCounterVec("promptgate_config_reloads_total",
 			"Configuration reloads by result.", "result")
+		g.reloads.Add(0, "success")
+		g.reloads.Add(0, "error")
 	}
 	handler, err := newHandler(opts, logger, g.metrics)
 	if err != nil {
