@@ -418,6 +418,7 @@ underscores; lists and per-detector modes are real JSON arrays and objects:
 }
 ```
 
+The file can also set [routes](#several-providers), which have no flag.
 [`examples/promptgate.json`](examples/promptgate.json) sets every option
 except the two TLS files, which you have to supply. Relative file names are
 looked up next to the config file. Unknown keys, wrong types and an empty `allowed_models` list are errors, so a typo cannot
@@ -433,6 +434,41 @@ configuration is valid: https://api.openai.com, mode redact
 ```
 
 Keep the file out of a public repository if it lists canaries.
+
+### Several providers
+
+One gateway can stand in front of more than one API. `routes` in the
+configuration file sends the requests under a path to an upstream of their
+own, and `upstream` gets the rest:
+
+```json
+{
+  "upstream": "https://api.openai.com",
+  "upstream_key_file": "openai-key.txt",
+  "routes": [
+    {
+      "path": "/gemini",
+      "upstream": "https://generativelanguage.googleapis.com",
+      "upstream_key_file": "gemini-key.txt",
+      "upstream_key_header": "X-Goog-Api-Key"
+    },
+    { "path": "/local", "upstream": "http://localhost:11434" }
+  ]
+}
+```
+
+Clients pick a provider with the base URL they configure in their SDK, here
+`http://localhost:8080/gemini` for Gemini.
+
+- **The path is removed** before the request is forwarded:
+  `/gemini/v1beta/models` arrives as `/v1beta/models`. It matches whole
+  segments, so `/gemini-eu` is not part of `/gemini`, and the longest
+  matching path wins.
+- **Keys are never shared between upstreams.** A route without
+  `upstream_key_file` passes the client's own credentials through, even if
+  the default upstream has a key.
+- **Everything else applies to all routes**: modes, detectors, the model
+  allow-list, client keys and rate limits.
 
 ### Reloading
 

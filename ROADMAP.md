@@ -30,7 +30,7 @@ revised as the design becomes clearer.
 ## Milestone 3 — Policy and configuration
 
 - [x] Configuration file (JSON) with validation and a `promptgate check-config` command
-- [ ] Multiple upstreams with path- or host-based routing
+- [x] Multiple upstreams with path-based routing
 - [ ] Policies per route and per client
 - [x] Model allow-list (reject requests for models that are not approved)
 - [x] Hot reload of configuration on SIGHUP

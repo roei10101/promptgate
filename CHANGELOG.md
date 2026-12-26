@@ -22,9 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request with the client, the action taken and the detectors that matched.
   Records are hash-chained, and `promptgate verify-audit` finds the first one
   that was changed, removed or moved.
+- `routes` in the configuration file sends requests under a path prefix to
+  other upstreams, each with its own provider key. A route without a key
+  passes the client's credentials through; it never gets the default
+  upstream's key.
 
 ### Changed
 
+- The `upstream request failed` log line names the upstream host.
 - `SIGHUP` no longer ends the process.
 
 - Errors of the HTTP server itself, such as failed TLS handshakes, are now
