@@ -77,6 +77,18 @@ func ParseUpstreamKeyHeader(s string) (string, error) {
 	return "", fmt.Errorf("unknown upstream key header %q (want %s)", s, strings.Join(credentialHeaders, ", "))
 }
 
+// checkCredential validates a provider key and the header it is sent in, and
+// returns the header's canonical form. Without a key the header is not used.
+func checkCredential(key, header string) (string, error) {
+	if key == "" {
+		return "", nil
+	}
+	if err := checkUpstreamKey(key); err != nil {
+		return "", err
+	}
+	return ParseUpstreamKeyHeader(header)
+}
+
 // checkUpstreamKey rejects a key that is not a single printable word, such
 // as a file with two keys in it. Go would refuse to send some of these, but
 // only once the first request comes in.

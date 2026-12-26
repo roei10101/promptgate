@@ -111,7 +111,11 @@ const ActionHeader = "X-Promptgate-Action"
 // Config configures a gateway handler.
 type Config struct {
 	// Upstream is the base URL of the LLM API, e.g. https://api.example.com.
+	// It gets every request that none of the Routes matches.
 	Upstream *url.URL
+	// Routes send requests under a path prefix to other upstreams. The rest
+	// of the configuration applies to them like to any other request.
+	Routes []Route
 	// Mode defaults to ModeBlock.
 	Mode Mode
 	// Uninspectable defaults to UninspectableReject.
@@ -175,11 +179,8 @@ type gateway struct {
 
 // New returns the gateway's HTTP handler.
 func New(cfg Config) (http.Handler, error) {
-	if cfg.Upstream == nil || cfg.Upstream.Host == "" {
-		return nil, errors.New("upstream URL with a host is required")
-	}
-	if cfg.Upstream.Scheme != "http" && cfg.Upstream.Scheme != "https" {
-		return nil, fmt.Errorf("upstream scheme must be http or https, got %q", cfg.Upstream.Scheme)
+	if err := checkUpstream(cfg.Upstream); err != nil {
+		return nil, err
 	}
 	if cfg.Mode == "" {
 		cfg.Mode = ModeBlock
@@ -216,14 +217,12 @@ func New(cfg Config) (http.Handler, error) {
 	if cfg.RateLimiter != nil && cfg.ClientKeys == nil {
 		return nil, errors.New("a rate limit needs client keys to tell clients apart")
 	}
-	if cfg.UpstreamKey != "" {
-		if err := checkUpstreamKey(cfg.UpstreamKey); err != nil {
-			return nil, err
-		}
-		var err error
-		if cfg.UpstreamKeyHeader, err = ParseUpstreamKeyHeader(cfg.UpstreamKeyHeader); err != nil {
-			return nil, err
-		}
+	var err error
+	if cfg.UpstreamKeyHeader, err = checkCredential(cfg.UpstreamKey, cfg.UpstreamKeyHeader); err != nil {
+		return nil, err
+	}
+	if cfg.Routes, err = checkRoutes(cfg.Routes); err != nil {
+		return nil, err
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -235,10 +234,7 @@ func New(cfg Config) (http.Handler, error) {
 		// headers and does not add X-Forwarded-For, so the client's address
 		// is not disclosed to a third-party API.
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(cfg.Upstream)
-			if cfg.UpstreamKey != "" {
-				setUpstreamKey(pr.Out.Header, cfg.UpstreamKeyHeader, cfg.UpstreamKey)
-			}
+			g.routeFor(pr.In.URL).apply(pr)
 			if len(cfg.Canaries) > 0 {
 				// Without an Accept-Encoding of ours, the transport asks for
 				// gzip itself and hands back the decompressed body.
@@ -250,7 +246,7 @@ func New(cfg Config) (http.Handler, error) {
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			cfg.Logger.Error("upstream request failed", "request_id", RequestID(r.Context()),
-				"method", r.Method, "path", r.URL.Path, "error", err.Error())
+				"method", r.Method, "upstream", r.URL.Host, "path", r.URL.Path, "error", err.Error())
 			cfg.Metrics.observeUpstreamError()
 			writeError(w, r, http.StatusBadGateway, "promptgate_upstream_error", "the upstream API could not be reached", nil)
 		},
