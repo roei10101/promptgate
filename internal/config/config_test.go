@@ -55,7 +55,7 @@ func TestParseAllSettings(t *testing.T) {
 		"upstream-key-header": "x-api-key",
 		"client-keys-file":    filepath.Join("/etc/promptgate", "clients.txt"),
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got.Flags, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
 }
@@ -65,7 +65,7 @@ func TestParseLeavesOutAbsentKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]string{"upstream": "https://api.example"}; !reflect.DeepEqual(got, want) {
+	if want := map[string]string{"upstream": "https://api.example"}; !reflect.DeepEqual(got.Flags, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
@@ -76,8 +76,8 @@ func TestParseKeepsAnAbsoluteAllowFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.ToSlash(got["allow-file"]) != filepath.ToSlash(abs) {
-		t.Errorf("allow-file = %q, want %q", got["allow-file"], abs)
+	if filepath.ToSlash(got.Flags["allow-file"]) != filepath.ToSlash(abs) {
+		t.Errorf("allow-file = %q, want %q", got.Flags["allow-file"], abs)
 	}
 }
 
@@ -90,8 +90,27 @@ func TestParseResolvesTLSFilesNextToTheConfig(t *testing.T) {
 		"tls-cert-file": filepath.Join("conf", "tls.crt"),
 		"tls-key-file":  filepath.Join("conf", "tls.key"),
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got.Flags, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestParseRoutes(t *testing.T) {
+	got, err := parse([]byte(`{"routes": [
+		{"path": "/gemini", "upstream": "https://a.example", "upstream_key_file": "a.txt", "upstream_key_header": "X-Api-Key"},
+		{"path": "/mistral", "upstream": "https://m.example", "upstream_key_file": "/run/secrets/m"},
+		{"path": "/local", "upstream": "http://localhost:11434"}
+	]}`), "conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Route{
+		{"/gemini", "https://a.example", filepath.Join("conf", "a.txt"), "X-Api-Key"},
+		{"/mistral", "https://m.example", "/run/secrets/m", ""},
+		{"/local", "http://localhost:11434", "", ""},
+	}
+	if !reflect.DeepEqual(got.Routes, want) {
+		t.Errorf("got  %v\nwant %v", got.Routes, want)
 	}
 }
 
@@ -108,6 +127,7 @@ func TestParseRejects(t *testing.T) {
 		`{"allowed_models": ["a,b"]}`:    "allowed_models: entry 1 contains a comma",
 		`{"canaries": ["ok", "a,b"]}`:    "canaries: entry 2 contains a comma",
 		`{"detector_modes": {"a,b":""}}`: "detector_modes: entry 1 contains a comma",
+		`{"routes": [{"prefix": "/a"}]}`: `unknown field "prefix"`,
 	}
 	for doc, want := range cases {
 		_, err := parse([]byte(doc), ".")

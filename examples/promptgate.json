@@ -2,6 +2,14 @@
   "upstream": "http://localhost:11434",
   "upstream_key_file": "upstream-key.txt",
   "upstream_key_header": "Authorization",
+  "routes": [
+    {
+      "path": "/gemini",
+      "upstream": "https://generativelanguage.googleapis.com",
+      "upstream_key_file": "gemini-key.txt",
+      "upstream_key_header": "X-Goog-Api-Key"
+    }
+  ],
   "client_keys_file": "client-keys.txt",
   "rate_limit": 120,
   "rate_burst": 20,

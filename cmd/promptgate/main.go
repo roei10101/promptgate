@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -74,6 +75,7 @@ type options struct {
 	metricsAddr   string
 	auditFile     string
 	upstream      *url.URL
+	routes        []proxy.Route
 	mode          proxy.Mode
 	detectorModes map[string]proxy.Mode
 	uninspectable proxy.Uninspectable
@@ -159,6 +161,42 @@ func readUpstreamKey(path string) (string, error) {
 	return key, nil
 }
 
+// parseUpstream checks the base URL of an LLM API.
+func parseUpstream(s string) (*url.URL, error) {
+	u, err := url.Parse(s)
+	if err != nil {
+		return nil, fmt.Errorf("invalid upstream URL: %w", err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("invalid upstream URL %q: want http(s)://host[:port][/path]", s)
+	}
+	return u, nil
+}
+
+// parseRoutes reads the upstream and the key of every route in the
+// configuration file. The prefixes are checked by proxy.New.
+func parseRoutes(routes []config.Route) ([]proxy.Route, error) {
+	parsed := make([]proxy.Route, 0, len(routes))
+	for _, rt := range routes {
+		u, err := parseUpstream(rt.Upstream)
+		if err != nil {
+			return nil, fmt.Errorf("route %q: %w", rt.Path, err)
+		}
+		var key string
+		if rt.UpstreamKeyFile != "" {
+			if key, err = readUpstreamKey(rt.UpstreamKeyFile); err != nil {
+				return nil, fmt.Errorf("route %q: %w", rt.Path, err)
+			}
+		} else if rt.UpstreamKeyHeader != "" {
+			return nil, fmt.Errorf("route %q: upstream_key_header has no effect without upstream_key_file", rt.Path)
+		}
+		parsed = append(parsed, proxy.Route{
+			Prefix: rt.Path, Upstream: u, UpstreamKey: key, UpstreamKeyHeader: rt.UpstreamKeyHeader,
+		})
+	}
+	return parsed, nil
+}
+
 // newRateLimiter builds the limiter for -rate-limit and -rate-burst, or
 // returns nil when the limit is off. A burst of 0 means the same as the rate.
 func newRateLimiter(rate, burst string) (*ratelimit.Limiter, error) {
@@ -220,25 +258,26 @@ func fillUnset(fs *flag.FlagSet, lookup func(name string) (string, bool)) error 
 
 // applyFallbacks fills the flags that were not given on the command line,
 // first from the environment and then from the configuration file. An empty
-// environment variable counts as unset.
-func applyFallbacks(fs *flag.FlagSet, getenv func(string) string) error {
+// environment variable counts as unset. It returns the file's routes, which
+// have no flag.
+func applyFallbacks(fs *flag.FlagSet, getenv func(string) string) ([]config.Route, error) {
 	err := fillUnset(fs, func(name string) (string, bool) {
 		v := getenv(envKey(name))
 		return v, v != ""
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	path := fs.Lookup("config").Value.String()
 	if path == "" {
-		return nil
+		return nil, nil
 	}
-	values, err := config.Load(path)
+	settings, err := config.Load(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return fillUnset(fs, func(name string) (string, bool) {
-		v, ok := values[name]
+	return settings.Routes, fillUnset(fs, func(name string) (string, bool) {
+		v, ok := settings.Flags[name]
 		return v, ok
 	})
 }
@@ -303,7 +342,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if *showVersion {
 		return options{showVersion: true}, nil
 	}
-	if err := applyFallbacks(fs, getenv); err != nil {
+	routes, err := applyFallbacks(fs, getenv)
+	if err != nil {
 		return options{}, err
 	}
 
@@ -314,14 +354,12 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if *upstream == "" {
 		return options{}, errors.New("an upstream is required: pass -upstream, set PROMPTGATE_UPSTREAM or put it in the config file")
 	}
-	u, err := url.Parse(*upstream)
-	if err != nil {
-		return options{}, fmt.Errorf("invalid upstream URL: %w", err)
+	if opts.upstream, err = parseUpstream(*upstream); err != nil {
+		return options{}, err
 	}
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return options{}, fmt.Errorf("invalid upstream URL %q: want http(s)://host[:port][/path]", *upstream)
+	if opts.routes, err = parseRoutes(routes); err != nil {
+		return options{}, err
 	}
-	opts.upstream = u
 
 	if opts.tlsCert, err = loadTLS(*tlsCertFile, *tlsKeyFile); err != nil {
 		return options{}, err
@@ -383,6 +421,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics, auditLog *audit.Log) (http.Handler, error) {
 	return proxy.New(proxy.Config{
 		Upstream:      opts.upstream,
+		Routes:        opts.routes,
 		Mode:          opts.mode,
 		DetectorModes: opts.detectorModes,
 		Uninspectable: opts.uninspectable,
@@ -479,9 +518,11 @@ func verifyAudit(args []string, stdout, stderr io.Writer) error {
 }
 
 // openCredential reports whether the options let anyone who can reach the
-// listener use the provider credential.
+// listener use a provider credential, the default one or a route's.
 func openCredential(opts options) bool {
-	if opts.upstreamKey == "" || opts.clientKeys != nil {
+	hasKey := opts.upstreamKey != "" ||
+		slices.ContainsFunc(opts.routes, func(rt proxy.Route) bool { return rt.UpstreamKey != "" })
+	if !hasKey || opts.clientKeys != nil {
 		return false
 	}
 	host, _, err := net.SplitHostPort(opts.listen)
@@ -508,16 +549,20 @@ func checkAddr(ctx context.Context, name, addr string) error {
 // warnOpenCredential logs a warning if openCredential applies to opts.
 func warnOpenCredential(logger *slog.Logger, opts options) {
 	if openCredential(opts) {
-		logger.Warn("anyone who can reach this address can use the upstream key: set -client-keys-file", "listen", opts.listen)
+		logger.Warn("anyone who can reach this address can use an upstream key: set -client-keys-file", "listen", opts.listen)
 	}
 }
 
 // logAttrs describes the settings in effect for the log. Values that are
 // secrets, or would help to get around the policy, are only counted.
 func logAttrs(opts options) []any {
+	routes := make(map[string]string, len(opts.routes))
+	for _, rt := range opts.routes {
+		routes[rt.Prefix] = rt.Upstream.Redacted()
+	}
 	return []any{
 		"config", opts.configFile, "listen", opts.listen, "tls", opts.tlsCert != nil,
-		"upstream", opts.upstream.Redacted(), "mode", string(opts.mode),
+		"upstream", opts.upstream.Redacted(), "routes", routes, "mode", string(opts.mode),
 		"detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable),
 		"pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow),
 		"allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),

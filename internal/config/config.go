@@ -1,6 +1,7 @@
 // Package config reads the gateway's JSON configuration file.
 //
-// The file holds the same settings as the command-line flags. Load checks
+// The file holds the same settings as the command-line flags, plus the
+// routes, which are too structured for a flag. Load checks
 // its structure (known keys, right types); what the values mean is checked
 // where flags and environment variables are, so all three sources follow
 // the same rules.
@@ -43,40 +44,81 @@ type file struct {
 	MaxBodyBytes  *int64            `json:"max_body_bytes"`
 	RateLimit     *int64            `json:"rate_limit"`
 	RateBurst     *int64            `json:"rate_burst"`
+	Routes        []Route           `json:"routes"`
 }
 
-// Load reads the file at path and returns its settings keyed by flag name,
-// written the way the flag expects them. Unknown keys are an error: a
-// misspelled "detector_modes" must not silently leave a policy off.
-func Load(path string) (map[string]string, error) {
+// Route is an entry of "routes": a path prefix with its own upstream.
+type Route struct {
+	Path              string `json:"path"`
+	Upstream          string `json:"upstream"`
+	UpstreamKeyFile   string `json:"upstream_key_file"`
+	UpstreamKeyHeader string `json:"upstream_key_header"`
+}
+
+// Settings is what a configuration file sets.
+type Settings struct {
+	// Flags holds the settings that are also flags, keyed by flag name and
+	// written the way the flag expects them.
+	Flags map[string]string
+	// Routes can only be set in the file: each one has several settings of
+	// its own, which would not be readable on a command line.
+	Routes []Route
+}
+
+// Load reads the file at path. Unknown keys are an error: a misspelled
+// "detector_modes" must not silently leave a policy off.
+func Load(path string) (Settings, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // G304: path comes from the operator
 	if err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
+		return Settings{}, fmt.Errorf("read config: %w", err)
 	}
-	values, err := parse(data, filepath.Dir(path))
+	settings, err := parse(data, filepath.Dir(path))
 	if err != nil {
-		return nil, fmt.Errorf("config %s: %w", path, err)
+		return Settings{}, fmt.Errorf("config %s: %w", path, err)
 	}
-	return values, nil
+	return settings, nil
 }
 
 // parse decodes a configuration document. Relative file names in it are
 // resolved against dir, the directory of the config file, so that the files
 // can be moved or mounted together.
-func parse(data []byte, dir string) (map[string]string, error) {
+func parse(data []byte, dir string) (Settings, error) {
 	var f file
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("file is empty")
+			return Settings{}, errors.New("file is empty")
 		}
-		return nil, err
+		return Settings{}, err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("unexpected data after the configuration object")
+		return Settings{}, errors.New("unexpected data after the configuration object")
 	}
 
+	flags, err := flagValues(f, dir)
+	if err != nil {
+		return Settings{}, err
+	}
+	for i := range f.Routes {
+		if name := &f.Routes[i].UpstreamKeyFile; *name != "" {
+			*name = resolve(dir, *name)
+		}
+	}
+	return Settings{Flags: flags, Routes: f.Routes}, nil
+}
+
+// resolve returns name as seen from dir, unless it is absolute.
+func resolve(dir, name string) string {
+	if filepath.IsAbs(name) {
+		return name
+	}
+	return filepath.Join(dir, name)
+}
+
+// flagValues returns the settings in f that are also flags, keyed by flag
+// name.
+func flagValues(f file, dir string) (map[string]string, error) {
 	values := make(map[string]string)
 	for name, s := range map[string]*string{
 		"upstream":      f.Upstream,
@@ -117,10 +159,7 @@ func parse(data []byte, dir string) (map[string]string, error) {
 		if path == nil || *path == "" {
 			continue
 		}
-		values[name] = *path
-		if !filepath.IsAbs(*path) {
-			values[name] = filepath.Join(dir, *path)
-		}
+		values[name] = resolve(dir, *path)
 	}
 
 	if f.AllowedModels != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -150,6 +151,12 @@ func TestConfigFileValuesAreValidatedLikeFlags(t *testing.T) {
 		"invalid upstream URL":   `{"upstream": "api.example"}`,
 		"invalid max-body-bytes": `{"upstream": "https://api.example", "max_body_bytes": 0}`,
 		"unknown field":          `{"upstrem": "https://api.example"}`,
+
+		`route "/a": invalid upstream URL`: `{"upstream": "https://api.example", "routes": [{"path": "/a"}]}`,
+		`route "/a": read upstream-key`: `{"upstream": "https://api.example", "routes": [
+			{"path": "/a", "upstream": "https://a.example", "upstream_key_file": "does-not-exist.txt"}]}`,
+		`route "/a": upstream_key_header has no effect`: `{"upstream": "https://api.example", "routes": [
+			{"path": "/a", "upstream": "https://a.example", "upstream_key_header": "X-Api-Key"}]}`,
 	}
 	for want, doc := range cases {
 		_, err := parseOptions([]string{"-config", writeConfig(t, doc)}, env(nil), io.Discard)
@@ -166,7 +173,7 @@ func TestExampleConfigCoversEveryFlag(t *testing.T) {
 	if _, err := parseOptions([]string{"-config", path}, env(nil), io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	values, err := config.Load(path)
+	settings, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,9 +190,12 @@ func TestExampleConfigCoversEveryFlag(t *testing.T) {
 		if name == "tls-cert-file" || name == "tls-key-file" {
 			continue
 		}
-		if _, ok := values[name]; !ok {
+		if _, ok := settings.Flags[name]; !ok {
 			t.Errorf("examples/promptgate.json does not set %s", name)
 		}
+	}
+	if len(settings.Routes) == 0 {
+		t.Error("examples/promptgate.json does not set routes")
 	}
 }
 
@@ -259,6 +269,7 @@ func TestCheckConfigReportsWhatWouldFailAtStartup(t *testing.T) {
 		"unknown mode":         `{"upstream": "https://api.example", "mode": "shrug"}`,
 		"email_address":        `{"upstream": "https://api.example", "detector_modes": {"email_address": "redact"}}`,
 		"needs client keys":    `{"upstream": "https://api.example", "rate_limit": 60}`,
+		`invalid route "/a/"`:  `{"upstream": "https://api.example", "routes": [{"path": "/a/", "upstream": "https://a.example"}]}`,
 		"invalid listen":       `{"upstream": "https://api.example", "listen": "localhost"}`,
 		"invalid metrics-addr": `{"upstream": "https://api.example", "metrics_addr": ":99999"}`,
 	}
@@ -479,6 +490,33 @@ func TestUpstreamKeyFile(t *testing.T) {
 	}
 }
 
+func TestRoutesFromTheConfigFile(t *testing.T) {
+	path := writeConfig(t, `{"upstream": "https://api.example", "routes": [
+		{"path": "/gemini", "upstream": "https://user:hunter2@a.example", "upstream_key_file": "a.txt", "upstream_key_header": "x-api-key"},
+		{"path": "/local", "upstream": "http://localhost:11434"}
+	]}`)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "a.txt"), []byte("provider-credential\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := parseOptions([]string{"-config", path}, env(nil), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.routes) != 2 {
+		t.Fatalf("got %d routes, want 2", len(opts.routes))
+	}
+	if rt := opts.routes[0]; rt.Prefix != "/gemini" || rt.Upstream.Host != "a.example" || rt.UpstreamKey != "provider-credential" {
+		t.Errorf("first route = %+v", rt)
+	}
+	if rt := opts.routes[1]; rt.UpstreamKey != "" {
+		t.Errorf("second route has the key %q, want none", rt.UpstreamKey)
+	}
+	line := fmt.Sprint(logAttrs(opts)...)
+	if !strings.Contains(line, "/gemini") || strings.Contains(line, "hunter2") || strings.Contains(line, "provider-credential") {
+		t.Errorf("log attributes = %s, want the route without its secrets", line)
+	}
+}
+
 func TestOpenCredential(t *testing.T) {
 	for listen, want := range map[string]bool{
 		"127.0.0.1:8080": false, "[::1]:8080": false, "localhost:8080": false,
@@ -489,6 +527,9 @@ func TestOpenCredential(t *testing.T) {
 		}
 		if openCredential(options{listen: listen}) {
 			t.Errorf("%s: reported without an upstream key", listen)
+		}
+		if got := openCredential(options{listen: listen, routes: []proxy.Route{{UpstreamKey: "k"}}}); got != want {
+			t.Errorf("%s: openCredential = %v for a route's key, want %v", listen, got, want)
 		}
 		if openCredential(options{listen: listen, upstreamKey: "k", clientKeys: &auth.Keys{}}) {
 			t.Errorf("%s: reported although clients are authenticated", listen)
