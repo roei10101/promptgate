@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promptgate
+  labels:
+    app.kubernetes.io/name: promptgate
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: promptgate
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: promptgate
+    spec:
+      # The gateway never talks to the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: promptgate
+      containers:
+        - name: promptgate
+          image: promptgate
+          imagePullPolicy: IfNotPresent
+          args: ["-config", "/etc/promptgate/promptgate.json"]
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              # Keep serving until the Service has stopped sending new
+              # connections. With the gateway's own 15 s for requests in
+              # progress this stays under the default grace period of 30 s.
+              sleep: { seconds: 5 }
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            # Bodies are held in memory while they are inspected, up to
+            # max_body_bytes each. No CPU limit: throttling would only add
+            # latency to every request.
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/promptgate
+              readOnly: true
+            - name: keys
+              mountPath: /etc/promptgate-keys
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: promptgate-config
+        - name: keys
+          secret:
+            secretName: promptgate-keys
+            defaultMode: 0440

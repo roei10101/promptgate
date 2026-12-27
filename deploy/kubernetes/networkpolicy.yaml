@@ -1,0 +1,52 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: promptgate
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: promptgate
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Clients: pods in namespaces labelled promptgate-client=true.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              promptgate-client: "true"
+      ports:
+        - port: http
+    # Prometheus, in a namespace called monitoring.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: metrics
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # The LLM provider: HTTPS to public addresses only. The gateway holds
+    # the provider key, so it has no business inside the cluster network or
+    # at the cloud metadata address. For a model server in the cluster, add
+    # a rule that selects its pods.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - port: 443

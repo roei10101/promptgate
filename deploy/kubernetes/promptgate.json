@@ -1,0 +1,11 @@
+{
+  "upstream": "https://api.openai.com",
+  "upstream_key_file": "/etc/promptgate-keys/upstream-key.txt",
+  "client_keys_file": "/etc/promptgate-keys/client-keys.txt",
+  "listen": "0.0.0.0:8080",
+  "metrics_addr": "0.0.0.0:9090",
+  "mode": "redact",
+  "detector_modes": {
+    "private_key": "block"
+  }
+}
