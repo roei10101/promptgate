@@ -54,7 +54,7 @@ revised as the design becomes clearer.
 
 - [x] Dockerfile (distroless, non-root) and image build in CI
 - [x] Tagged releases with cross-compiled binaries and checksums
-- [ ] Kubernetes manifests with probes, resource limits and a NetworkPolicy
+- [x] Kubernetes manifests with probes, resource limits and a NetworkPolicy
 - [ ] Helm chart
 - [ ] SBOM and image vulnerability scan in CI
 - [ ] End-to-end test against a local model server in CI

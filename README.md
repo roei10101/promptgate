@@ -613,6 +613,44 @@ Grafana dashboard over all of these: requests by action, findings by detector,
 latency percentiles and reloads. Import it under *Dashboards → New → Import*
 and pick your Prometheus data source at the top.
 
+## Kubernetes
+
+[`deploy/kubernetes`](deploy/kubernetes) runs the gateway behind a Service
+with two replicas, probes, resource limits and a disruption budget. The pods
+meet the `restricted` Pod Security Standard. It needs Kubernetes 1.30 or
+newer, and an image in a registry your cluster can pull from:
+
+```sh
+cd deploy/kubernetes
+kustomize edit set image promptgate=registry.example.com/promptgate:v1
+
+# The key files stay out of the manifests.
+kubectl apply -f namespace.yaml
+kubectl -n promptgate create secret generic promptgate-keys \
+  --from-file=client-keys.txt --from-file=upstream-key.txt
+
+kubectl apply -k .
+```
+
+Clients then use `http://promptgate.promptgate` as their base URL.
+
+- **Settings** are in `promptgate.json`. Applying a changed file rolls the
+  pods. After a change to the secret, run
+  `kubectl -n promptgate rollout restart deployment/promptgate`.
+- **The NetworkPolicy** lets in only namespaces labelled
+  `promptgate-client=true`, plus a `monitoring` namespace on the metrics port.
+  Outgoing traffic is limited to DNS and to HTTPS on public addresses, so a
+  model server inside the cluster needs a rule of its own. The cluster's
+  network plugin has to support policies, or they have no effect.
+- **Rate limits are counted per pod.** With two replicas a client can reach
+  up to twice `rate_limit`.
+- **Traffic inside the cluster is plain HTTP**, client keys included. Mount a
+  certificate and set `tls_cert_file` and `tls_key_file` to encrypt it; the
+  probes then need `scheme: HTTPS`.
+
+CI deploys these manifests to a [kind](https://kind.sigs.k8s.io) cluster and
+runs [`smoke-test.sh`](deploy/kubernetes/smoke-test.sh) against them.
+
 ## Limitations
 
 promptgate currently protects against *accidental* leaks by well-behaved
@@ -657,6 +695,7 @@ internal/tlscert   the listener certificate and its renewal
 internal/proxy     the gateway handler: JSON inspection + reverse proxy
 web/playground     the detectors compiled to WebAssembly, with a static page
 examples           a configuration file and the files it refers to
+deploy/kubernetes  manifests (kustomize) and their smoke test
 ```
 
 The playground runs the same `internal/detect` code in the browser, so what
