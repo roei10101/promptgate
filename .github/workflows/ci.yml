@@ -105,3 +105,21 @@ jobs:
           done
           docker logs promptgate
           exit 1
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build --build-arg VERSION=ci -t promptgate:ci .
+
+      # kind and kubectl are part of the runner image.
+      - name: Create a cluster
+        run: |
+          kind create cluster --wait 90s
+          kind load docker-image promptgate:ci
+
+      - name: Deploy and test the manifests
+        run: deploy/kubernetes/smoke-test.sh promptgate:ci
