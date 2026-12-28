@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The model allow-list checks every `model` key of a request. A body with two
+  of them, or with `Model` next to `model`, was judged by the last one, while
+  the upstream may have used the other.
 - `promptgate_upstream_errors_total` and `promptgate_canary_leaks_total` are
   exported as 0 from the start. They used to appear with the first event, and
   Prometheus' `increase()` and `rate()` do not see that one.

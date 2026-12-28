@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -42,19 +43,37 @@ func modelAllowed(allowed []string, model string) bool {
 	return false
 }
 
-// requestModel returns the top-level "model" field of a JSON request
-// body, which the common chat and completion APIs use. present is
-// false when the body has no such field or is not a JSON object; a model
+// requestModels returns every value of the top-level "model" field of a JSON
+// request body, which the common chat and completion APIs use. It returns
+// nothing when the body has no such field or is not a JSON object; a model
 // that is not a string is returned as its raw JSON so it never matches.
-func requestModel(body []byte) (model string, present bool) {
-	var req struct {
-		Model json.RawMessage `json:"model"`
+//
+// A body can name more than one model, by repeating the key or by spelling it
+// "Model". Which of them counts depends on the upstream's JSON parser (Go's
+// ignores case, most others don't), so the caller has to check them all.
+func requestModels(body []byte) []string {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return nil
 	}
-	if err := json.Unmarshal(body, &req); err != nil || req.Model == nil {
-		return "", false
+	var models []string
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			break
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			break
+		}
+		if name, ok := key.(string); !ok || !strings.EqualFold(name, "model") {
+			continue
+		}
+		var model string
+		if err := json.Unmarshal(value, &model); err != nil {
+			model = string(value)
+		}
+		models = append(models, model)
 	}
-	if err := json.Unmarshal(req.Model, &model); err != nil {
-		return string(req.Model), true
-	}
-	return model, true
+	return models
 }

@@ -101,6 +101,29 @@ func TestNonStringModelNeverMatches(t *testing.T) {
 	}
 }
 
+// Parsers disagree about which of several "model" keys counts, so a request
+// must not get a model past the list by naming an approved one as well.
+func TestEveryModelInTheBodyIsChecked(t *testing.T) {
+	up := newUpstream(t)
+	gw, _ := newGatewayWithModels(t, up, []string{"approved-*"})
+
+	for body, want := range map[string]int{
+		`{"model":"other","model":"approved-a"}`:                   http.StatusForbidden,
+		`{"model":"approved-a","model":"other"}`:                   http.StatusForbidden,
+		`{"model":"other","messages":[],"MODEL":"approved-a"}`:     http.StatusForbidden,
+		`{"Model":"other"}`:                                        http.StatusForbidden,
+		`{"mod\u0065l":"other","model":"approved-a"}`:              http.StatusForbidden,
+		`{"model":null}`:                                           http.StatusForbidden,
+		`{"model":"approved-a","Model":"approved-b"}`:              http.StatusOK,
+		`{"model":"approved-a","metadata":{"model":"other"}}`:      http.StatusOK,
+		`{"model":"approved-a","tools":[{"model":"other"}],"n":1}`: http.StatusOK,
+	} {
+		if resp, _ := post(t, gw+"/v1/chat/completions", "application/json", body); resp.StatusCode != want {
+			t.Errorf("%s: status = %d, want %d", body, resp.StatusCode, want)
+		}
+	}
+}
+
 func TestModelAllowed(t *testing.T) {
 	allowed := []string{"gpt-4o-mini", "mistral-large-*"}
 	for model, want := range map[string]bool{

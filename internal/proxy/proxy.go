@@ -332,7 +332,10 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	}
 
 	if len(g.cfg.AllowedModels) > 0 {
-		if model, ok := requestModel(body); ok && !modelAllowed(g.cfg.AllowedModels, model) {
+		for _, model := range requestModels(body) {
+			if modelAllowed(g.cfg.AllowedModels, model) {
+				continue
+			}
 			g.cfg.Logger.Warn("model not allowed", "request_id", RequestID(r.Context()),
 				"method", r.Method, "path", r.URL.Path, "model", model)
 			w.Header().Set(ActionHeader, "blocked")

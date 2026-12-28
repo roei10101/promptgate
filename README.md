@@ -276,6 +276,10 @@ the common chat and completion APIs) and answers anything else with
 or forwarded. Requests without a `model` field, such as file uploads, pass
 through. APIs that put the model in the URL path are not covered.
 
+If a body names several models, by repeating the key or spelling it `Model`,
+all of them have to be on the list: which one counts depends on the upstream's
+JSON parser.
+
 ### System-prompt canaries in responses
 
 A canary is a random marker you put in your system prompt, e.g.
