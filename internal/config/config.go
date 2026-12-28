@@ -49,10 +49,11 @@ type file struct {
 
 // Route is an entry of "routes": a path prefix with its own upstream.
 type Route struct {
-	Path              string `json:"path"`
-	Upstream          string `json:"upstream"`
-	UpstreamKeyFile   string `json:"upstream_key_file"`
-	UpstreamKeyHeader string `json:"upstream_key_header"`
+	Path              string   `json:"path"`
+	Upstream          string   `json:"upstream"`
+	UpstreamKeyFile   string   `json:"upstream_key_file"`
+	UpstreamKeyHeader string   `json:"upstream_key_header"`
+	AllowedModels     []string `json:"allowed_models"`
 }
 
 // Settings is what a configuration file sets.
@@ -101,8 +102,14 @@ func parse(data []byte, dir string) (Settings, error) {
 		return Settings{}, err
 	}
 	for i := range f.Routes {
-		if name := &f.Routes[i].UpstreamKeyFile; *name != "" {
-			*name = resolve(dir, *name)
+		rt := &f.Routes[i]
+		if rt.UpstreamKeyFile != "" {
+			rt.UpstreamKeyFile = resolve(dir, rt.UpstreamKeyFile)
+		}
+		if rt.AllowedModels != nil {
+			if _, err := modelList(rt.AllowedModels); err != nil {
+				return Settings{}, fmt.Errorf("route %q: %w", rt.Path, err)
+			}
 		}
 	}
 	return Settings{Flags: flags, Routes: f.Routes}, nil
@@ -163,12 +170,7 @@ func flagValues(f file, dir string) (map[string]string, error) {
 	}
 
 	if f.AllowedModels != nil {
-		// An empty list reads as "no model is allowed", but an empty flag
-		// means "any model". Refuse it rather than pick one.
-		if len(*f.AllowedModels) == 0 {
-			return nil, errors.New("allowed_models is empty: leave it out to allow any model")
-		}
-		list, err := joinList("allowed_models", *f.AllowedModels)
+		list, err := modelList(*f.AllowedModels)
 		if err != nil {
 			return nil, err
 		}
@@ -194,6 +196,16 @@ func flagValues(f file, dir string) (map[string]string, error) {
 		values["detector-modes"] = list
 	}
 	return values, nil
+}
+
+// modelList writes "allowed_models" as a flag value. An empty list reads as
+// "no model is allowed", but an empty flag means "any model", and an empty
+// list in a route the default one. Refuse it rather than pick one.
+func modelList(models []string) (string, error) {
+	if len(models) == 0 {
+		return "", errors.New("allowed_models is empty: leave it out if there is nothing to restrict")
+	}
+	return joinList("allowed_models", models)
 }
 
 // joinList writes items as a comma-separated flag value. An item with a

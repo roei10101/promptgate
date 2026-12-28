@@ -8,6 +8,11 @@
       "upstream": "https://generativelanguage.googleapis.com",
       "upstream_key_file": "gemini-key.txt",
       "upstream_key_header": "X-Goog-Api-Key"
+    },
+    {
+      "path": "/mistral",
+      "upstream": "https://api.mistral.ai",
+      "allowed_models": ["mistral-small-*"]
     }
   ],
   "client_keys_file": "client-keys.txt",

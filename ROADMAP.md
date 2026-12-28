@@ -31,7 +31,8 @@ revised as the design becomes clearer.
 
 - [x] Configuration file (JSON) with validation and a `promptgate check-config` command
 - [x] Multiple upstreams with path-based routing
-- [ ] Policies per route and per client
+- [x] Model allow-list per route
+- [ ] Modes and detectors per route, and policies per client
 - [x] Model allow-list (reject requests for models that are not approved)
 - [x] Hot reload of configuration on SIGHUP
 

@@ -173,8 +173,8 @@ func parseUpstream(s string) (*url.URL, error) {
 	return u, nil
 }
 
-// parseRoutes reads the upstream and the key of every route in the
-// configuration file. The prefixes are checked by proxy.New.
+// parseRoutes reads the upstream, the key and the models of every route in
+// the configuration file. The prefixes are checked by proxy.New.
 func parseRoutes(routes []config.Route) ([]proxy.Route, error) {
 	parsed := make([]proxy.Route, 0, len(routes))
 	for _, rt := range routes {
@@ -190,8 +190,13 @@ func parseRoutes(routes []config.Route) ([]proxy.Route, error) {
 		} else if rt.UpstreamKeyHeader != "" {
 			return nil, fmt.Errorf("route %q: upstream_key_header has no effect without upstream_key_file", rt.Path)
 		}
+		models, err := proxy.ParseAllowedModels(strings.Join(rt.AllowedModels, ","))
+		if err != nil {
+			return nil, fmt.Errorf("route %q: %w", rt.Path, err)
+		}
 		parsed = append(parsed, proxy.Route{
 			Prefix: rt.Path, Upstream: u, UpstreamKey: key, UpstreamKeyHeader: rt.UpstreamKeyHeader,
+			AllowedModels: models,
 		})
 	}
 	return parsed, nil
@@ -557,15 +562,19 @@ func warnOpenCredential(logger *slog.Logger, opts options) {
 // secrets, or would help to get around the policy, are only counted.
 func logAttrs(opts options) []any {
 	routes := make(map[string]string, len(opts.routes))
+	routeModels := make(map[string][]string)
 	for _, rt := range opts.routes {
 		routes[rt.Prefix] = rt.Upstream.Redacted()
+		if len(rt.AllowedModels) > 0 {
+			routeModels[rt.Prefix] = rt.AllowedModels
+		}
 	}
 	return []any{
 		"config", opts.configFile, "listen", opts.listen, "tls", opts.tlsCert != nil,
 		"upstream", opts.upstream.Redacted(), "routes", routes, "mode", string(opts.mode),
 		"detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable),
 		"pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow),
-		"allowed_models", opts.models, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),
+		"allowed_models", opts.models, "route_allowed_models", routeModels, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),
 		"metrics_addr", opts.metricsAddr, "audit_file", opts.auditFile, "client_keys", opts.clientKeys.Len(),
 		"rate_limited", opts.rateLimiter != nil, "upstream_key", opts.upstreamKey != "",
 	}

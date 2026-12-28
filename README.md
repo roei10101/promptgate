@@ -456,7 +456,11 @@ own, and `upstream` gets the rest:
       "upstream_key_file": "gemini-key.txt",
       "upstream_key_header": "X-Goog-Api-Key"
     },
-    { "path": "/local", "upstream": "http://localhost:11434" }
+    {
+      "path": "/local",
+      "upstream": "http://localhost:11434",
+      "allowed_models": ["llama3.1:8b"]
+    }
   ]
 }
 ```
@@ -471,8 +475,11 @@ Clients pick a provider with the base URL they configure in their SDK, here
 - **Keys are never shared between upstreams.** A route without
   `upstream_key_file` passes the client's own credentials through, even if
   the default upstream has a key.
-- **Everything else applies to all routes**: modes, detectors, the model
-  allow-list, client keys and rate limits.
+- **A route can have its own [model allow-list](#model-allow-list).** Its
+  `allowed_models` replaces the default list. A route without one keeps the
+  default, so a new route never allows more by accident.
+- **Everything else applies to all routes**: modes, detectors, client keys and
+  rate limits.
 
 ### Reloading
 

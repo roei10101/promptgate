@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,8 @@ func TestConfigFileValuesAreValidatedLikeFlags(t *testing.T) {
 			{"path": "/a", "upstream": "https://a.example", "upstream_key_file": "does-not-exist.txt"}]}`,
 		`route "/a": upstream_key_header has no effect`: `{"upstream": "https://api.example", "routes": [
 			{"path": "/a", "upstream": "https://a.example", "upstream_key_header": "X-Api-Key"}]}`,
+		`route "/a": invalid model "gpt-*-mini"`: `{"upstream": "https://api.example", "routes": [
+			{"path": "/a", "upstream": "https://a.example", "allowed_models": ["gpt-*-mini"]}]}`,
 	}
 	for want, doc := range cases {
 		_, err := parseOptions([]string{"-config", writeConfig(t, doc)}, env(nil), io.Discard)
@@ -493,7 +496,7 @@ func TestUpstreamKeyFile(t *testing.T) {
 func TestRoutesFromTheConfigFile(t *testing.T) {
 	path := writeConfig(t, `{"upstream": "https://api.example", "routes": [
 		{"path": "/gemini", "upstream": "https://user:hunter2@a.example", "upstream_key_file": "a.txt", "upstream_key_header": "x-api-key"},
-		{"path": "/local", "upstream": "http://localhost:11434"}
+		{"path": "/local", "upstream": "http://localhost:11434", "allowed_models": ["qwen2.5-*"]}
 	]}`)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "a.txt"), []byte("provider-credential\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -511,7 +514,13 @@ func TestRoutesFromTheConfigFile(t *testing.T) {
 	if rt := opts.routes[1]; rt.UpstreamKey != "" {
 		t.Errorf("second route has the key %q, want none", rt.UpstreamKey)
 	}
+	if len(opts.routes[0].AllowedModels) != 0 || !slices.Equal(opts.routes[1].AllowedModels, []string{"qwen2.5-*"}) {
+		t.Errorf("models of the routes = %q and %q, want none and qwen2.5-*", opts.routes[0].AllowedModels, opts.routes[1].AllowedModels)
+	}
 	line := fmt.Sprint(logAttrs(opts)...)
+	if !strings.Contains(line, "/local:[qwen2.5-*]") {
+		t.Errorf("log attributes = %s, want the models of /local", line)
+	}
 	if !strings.Contains(line, "/gemini") || strings.Contains(line, "hunter2") || strings.Contains(line, "provider-credential") {
 		t.Errorf("log attributes = %s, want the route without its secrets", line)
 	}

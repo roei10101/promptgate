@@ -99,15 +99,15 @@ func TestParseRoutes(t *testing.T) {
 	got, err := parse([]byte(`{"routes": [
 		{"path": "/gemini", "upstream": "https://a.example", "upstream_key_file": "a.txt", "upstream_key_header": "X-Api-Key"},
 		{"path": "/mistral", "upstream": "https://m.example", "upstream_key_file": "/run/secrets/m"},
-		{"path": "/local", "upstream": "http://localhost:11434"}
+		{"path": "/local", "upstream": "http://localhost:11434", "allowed_models": ["llama3.1:8b", "qwen2.5-*"]}
 	]}`), "conf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Route{
-		{"/gemini", "https://a.example", filepath.Join("conf", "a.txt"), "X-Api-Key"},
-		{"/mistral", "https://m.example", "/run/secrets/m", ""},
-		{"/local", "http://localhost:11434", "", ""},
+		{"/gemini", "https://a.example", filepath.Join("conf", "a.txt"), "X-Api-Key", nil},
+		{"/mistral", "https://m.example", "/run/secrets/m", "", nil},
+		{"/local", "http://localhost:11434", "", "", []string{"llama3.1:8b", "qwen2.5-*"}},
 	}
 	if !reflect.DeepEqual(got.Routes, want) {
 		t.Errorf("got  %v\nwant %v", got.Routes, want)
@@ -128,6 +128,9 @@ func TestParseRejects(t *testing.T) {
 		`{"canaries": ["ok", "a,b"]}`:    "canaries: entry 2 contains a comma",
 		`{"detector_modes": {"a,b":""}}`: "detector_modes: entry 1 contains a comma",
 		`{"routes": [{"prefix": "/a"}]}`: `unknown field "prefix"`,
+
+		`{"routes": [{"path": "/a", "allowed_models": []}]}`:      `route "/a": allowed_models is empty`,
+		`{"routes": [{"path": "/a", "allowed_models": ["a,b"]}]}`: `route "/a": allowed_models: entry 1 contains a comma`,
 	}
 	for doc, want := range cases {
 		_, err := parse([]byte(doc), ".")

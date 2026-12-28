@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other upstreams, each with its own provider key. A route without a key
   passes the client's credentials through; it never gets the default
   upstream's key.
+- `allowed_models` in a route replaces the default model allow-list for it.
 - Kubernetes manifests in `deploy/kubernetes`: a hardened Deployment with
   probes and resource limits, a Service, a PodDisruptionBudget and a
   NetworkPolicy.
