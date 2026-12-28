@@ -136,7 +136,8 @@ type Config struct {
 	// AllowedModels, when non-empty, limits the "model" field of JSON
 	// requests to these names; an entry ending in "*" is a prefix. Requests
 	// for any other model are rejected before they reach the upstream.
-	// Requests without a model field are not affected.
+	// Requests without a model field are not affected. A route can have a
+	// list of its own.
 	AllowedModels []string
 	// Canaries, when non-empty, are searched for in upstream responses (see
 	// ParseCanaries); a response that contains one is handled according to
@@ -331,9 +332,9 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		return false
 	}
 
-	if len(g.cfg.AllowedModels) > 0 {
+	if allowed := g.routeFor(r.URL).AllowedModels; len(allowed) > 0 {
 		for _, model := range requestModels(body) {
-			if modelAllowed(g.cfg.AllowedModels, model) {
+			if modelAllowed(allowed, model) {
 				continue
 			}
 			g.cfg.Logger.Warn("model not allowed", "request_id", RequestID(r.Context()),

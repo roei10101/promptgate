@@ -129,6 +129,35 @@ func TestRoutedRequestsAreInspected(t *testing.T) {
 	}
 }
 
+func TestRouteCanHaveItsOwnModels(t *testing.T) {
+	up := newUpstream(t)
+	gw, _ := newGatewayWithCredentials(t, up, Config{
+		AllowedModels: []string{"default-model"},
+		Routes: []Route{
+			{Prefix: "/own", Upstream: mustURL(t, up.URL), AllowedModels: []string{"own-*"}},
+			{Prefix: "/plain", Upstream: mustURL(t, up.URL)},
+		},
+	})
+	cases := []struct {
+		path, model string
+		want        int
+	}{
+		{"/v1/x", "default-model", http.StatusOK},
+		{"/v1/x", "own-model", http.StatusForbidden},
+		{"/own/v1/x", "own-model", http.StatusOK},
+		// The route's list replaces the default one instead of adding to it.
+		{"/own/v1/x", "default-model", http.StatusForbidden},
+		{"/plain/v1/x", "default-model", http.StatusOK},
+		{"/plain/v1/x", "own-model", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		resp, _ := post(t, gw+tc.path, "application/json", `{"model":"`+tc.model+`"}`)
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s with %s: status = %d, want %d", tc.path, tc.model, resp.StatusCode, tc.want)
+		}
+	}
+}
+
 func TestUpstreamErrorNamesTheHost(t *testing.T) {
 	down := httptest.NewServer(nil)
 	host := mustURL(t, down.URL).Host

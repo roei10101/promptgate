@@ -24,6 +24,9 @@ type Route struct {
 	UpstreamKey string
 	// UpstreamKeyHeader is the header for UpstreamKey, as in Config.
 	UpstreamKeyHeader string
+	// AllowedModels replaces Config.AllowedModels for this route, whose
+	// upstream has models of its own. When empty, Config's list applies.
+	AllowedModels []string
 }
 
 // routePrefix is what a prefix may look like: segments of characters that
@@ -80,6 +83,9 @@ func (g *gateway) routeFor(u *url.URL) Route {
 	path := u.EscapedPath()
 	for _, rt := range g.cfg.Routes {
 		if rest, ok := strings.CutPrefix(path, rt.Prefix); ok && (rest == "" || rest[0] == '/') {
+			if len(rt.AllowedModels) == 0 {
+				rt.AllowedModels = g.cfg.AllowedModels
+			}
 			return rt
 		}
 	}
@@ -87,6 +93,7 @@ func (g *gateway) routeFor(u *url.URL) Route {
 		Upstream:          g.cfg.Upstream,
 		UpstreamKey:       g.cfg.UpstreamKey,
 		UpstreamKeyHeader: g.cfg.UpstreamKeyHeader,
+		AllowedModels:     g.cfg.AllowedModels,
 	}
 }
 
