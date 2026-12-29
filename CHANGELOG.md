@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
 ### Added
 
 - HTTPS listener with `-tls-cert-file` and `-tls-key-file`
@@ -35,15 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `upstream request failed` log line names the upstream host.
 - `SIGHUP` no longer ends the process.
-
 - Errors of the HTTP server itself, such as failed TLS handshakes, are now
   JSON log lines like everything else.
 
 ### Fixed
 
-- The model allow-list checks every `model` key of a request. A body with two
-  of them, or with `Model` next to `model`, was judged by the last one, while
-  the upstream may have used the other.
 - `promptgate_upstream_errors_total` and `promptgate_canary_leaks_total` are
   exported as 0 from the start. They used to appear with the first event, and
   Prometheus' `increase()` and `rate()` do not see that one.
@@ -52,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection instead.
 - `promptgate -version` prints the module version when installed with
   `go install`, instead of `dev`.
+
+### Security
+
+- The model allow-list checks every `model` key of a request. A body with two
+  of them, or with `Model` next to `model`, was judged by the last one, while
+  the upstream may have used the other. This affects v0.3.0 and v0.4.0 when
+  an allow-list is set.
 
 ## [0.4.0] - 2026-12-23
 
@@ -153,7 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Health endpoint, structured logs and graceful shutdown.
 - Release binaries built with GoReleaser.
 
-[Unreleased]: https://github.com/roei10101/promptgate/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/roei10101/promptgate/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/roei10101/promptgate/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/roei10101/promptgate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/roei10101/promptgate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/roei10101/promptgate/compare/v0.1.0...v0.2.0
