@@ -19,6 +19,9 @@ type statusRecorder struct {
 	bytes  int64
 	client string // name of the authenticated client, if any
 
+	promptSize int64      // bytes of text in the request, see promptSize
+	usage      tokenUsage // set once the upstream's response has ended
+
 	// What the gateway decided, for the audit log.
 	errorType  string
 	violations []Violation
@@ -87,6 +90,7 @@ func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Tim
 		// Health probes are left out of the metrics too: they would skew
 		// the request rate and the latency histogram.
 		g.cfg.Metrics.observeRequest(status, rec.Header().Get(ActionHeader), elapsed)
+		g.cfg.Metrics.observeTokens(rec.usage)
 		g.audit(r, rec, status)
 	}
 	attrs := []slog.Attr{
@@ -99,6 +103,12 @@ func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Tim
 	}
 	if rec.client != "" {
 		attrs = append(attrs, slog.String("client", rec.client))
+	}
+	if u := rec.usage; u.input > 0 || u.output > 0 {
+		attrs = append(attrs, slog.Int64("input_tokens", u.input), slog.Int64("output_tokens", u.output))
+		if u.estimated {
+			attrs = append(attrs, slog.Bool("tokens_estimated", true))
+		}
 	}
 	g.cfg.Logger.LogAttrs(r.Context(), level, "request", attrs...)
 }

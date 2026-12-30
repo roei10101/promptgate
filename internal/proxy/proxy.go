@@ -242,7 +242,7 @@ func New(cfg Config) (http.Handler, error) {
 		// is not disclosed to a third-party API.
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			g.routeFor(pr.In.URL).apply(pr)
-			if len(cfg.Canaries) > 0 {
+			if len(cfg.Canaries) > 0 || g.countsTokens() {
 				// Without an Accept-Encoding of ours, the transport asks for
 				// gzip itself and hands back the decompressed body.
 				pr.Out.Header.Del("Accept-Encoding")
@@ -258,8 +258,16 @@ func New(cfg Config) (http.Handler, error) {
 			writeError(w, r, http.StatusBadGateway, "promptgate_upstream_error", "the upstream API could not be reached", nil)
 		},
 	}
-	if len(cfg.Canaries) > 0 {
-		g.proxy.ModifyResponse = g.scanResponse
+	g.proxy.ModifyResponse = func(resp *http.Response) error {
+		// The meter comes first, so that it also sees what the canary scan
+		// withholds: the provider charges for it all the same.
+		if g.countsTokens() {
+			g.meterResponse(resp)
+		}
+		if len(cfg.Canaries) > 0 {
+			return g.scanResponse(resp)
+		}
+		return nil
 	}
 	return g, nil
 }
@@ -382,6 +390,9 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		}
 	}
 
+	if g.countsTokens() {
+		recorderOf(r.Context()).promptSize = promptSize(body)
+	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	r.Header.Set("Content-Length", strconv.Itoa(len(body)))

@@ -15,6 +15,7 @@ type Metrics struct {
 	findings       *metrics.CounterVec
 	upstreamErrors *metrics.CounterVec
 	canaryLeaks    *metrics.CounterVec
+	tokens         *metrics.CounterVec
 	duration       *metrics.HistogramVec
 }
 
@@ -36,6 +37,9 @@ func NewMetrics(r *metrics.Registry) *Metrics {
 		canaryLeaks: r.NewCounterVec("promptgate_canary_leaks_total",
 			"Responses that contained a system-prompt canary, by canary mode and whether the response was streamed.",
 			"mode", "streamed"),
+		tokens: r.NewCounterVec("promptgate_tokens_total",
+			"Tokens used, as the upstream reported them or estimated where it did not, by direction (input or output).",
+			"direction"),
 		duration: r.NewHistogramVec("promptgate_request_duration_seconds",
 			"Time from receiving a request to finishing its response, including streamed responses.",
 			metrics.DefaultDurationBuckets),
@@ -43,6 +47,7 @@ func NewMetrics(r *metrics.Registry) *Metrics {
 	// Rare events start at 0 instead of being absent until the first one:
 	// Prometheus sees no increase in a series that appears with the value 1.
 	m.upstreamErrors.Add(0)
+	m.observeTokens(tokenUsage{})
 	for _, mode := range []CanaryMode{CanaryBlock, CanaryMonitor} {
 		for _, streamed := range []bool{false, true} {
 			m.canaryLeaks.Add(0, string(mode), strconv.FormatBool(streamed))
@@ -89,6 +94,14 @@ func (m *Metrics) observeCanaryLeak(mode CanaryMode, streamed bool) {
 		return
 	}
 	m.canaryLeaks.Inc(string(mode), strconv.FormatBool(streamed))
+}
+
+func (m *Metrics) observeTokens(u tokenUsage) {
+	if m == nil {
+		return
+	}
+	m.tokens.Add(float64(u.input), "input")
+	m.tokens.Add(float64(u.output), "output")
 }
 
 // Handler serves the registry in the text exposition format. It is meant
