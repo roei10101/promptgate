@@ -374,6 +374,35 @@ listed under one name share one allowance.
   counters are in memory: they survive a reload but start fresh on a restart,
   and several gateway replicas each apply the limit on their own.
 
+### Daily budget
+
+A rate limit does not stop a client that stays below it all day.
+`-daily-tokens 2000000` caps the input and output tokens each client may use
+per day, and `-daily-requests 5000` the number of requests. Both can be set,
+both need `-client-keys-file`, and the day starts at midnight UTC.
+
+- **Over the budget** the answer is `429` with
+  `"type": "promptgate_budget_exhausted"` and a `Retry-After` header that
+  points at midnight. `X-Should-Retry: false` keeps the OpenAI and Anthropic
+  SDKs from trying again right away.
+- **Tokens are the ones the upstream reports** in its response: the `usage`
+  of the OpenAI and Anthropic APIs, streamed or not, Gemini's `usageMetadata`
+  and Ollama's own counts. Tokens read from a provider's cache count in full.
+- **What is not reported is estimated**, at four bytes of text per token. That
+  is the case when a client leaves a stream before its end, and for OpenAI
+  chat streams without `"stream_options": {"include_usage": true}`. Images and
+  other files in the prompt are not part of the estimate.
+- **It is a cap on what follows, not a hard limit.** The tokens of a request
+  are known once it is answered, so the request that crosses the budget, and
+  those running next to it, still go through. A request that is given up
+  before the response starts is not charged for tokens.
+- The counters are kept like those of the rate limit: in memory, per gateway.
+  A reload that changes the budget goes on from what is already used.
+
+The access log has the `input_tokens` and `output_tokens` of each request
+(with `"tokens_estimated": true` where that applies), which is a way to find
+out what a sensible budget is.
+
 ## Configuration
 
 Settings come from flags, then environment variables, then the configuration
@@ -398,6 +427,8 @@ file, then the defaults: the first one that is set wins.
 | `-client-keys-file` | `PROMPTGATE_CLIENT_KEYS_FILE` | — (no authentication) | Keys clients must present, `name:sha256` per line (see above) |
 | `-rate-limit`     | `PROMPTGATE_RATE_LIMIT`     | `0` (no limit)   | Requests per minute each client may send (see above) |
 | `-rate-burst`     | `PROMPTGATE_RATE_BURST`     | `0` (same as the rate) | Requests a client may send at once |
+| `-daily-requests` | `PROMPTGATE_DAILY_REQUESTS` | `0` (no limit)   | Requests each client may send per day (see above) |
+| `-daily-tokens`   | `PROMPTGATE_DAILY_TOKENS`   | `0` (no limit)   | Tokens each client may use per day (see above) |
 | `-upstream-key-file` | `PROMPTGATE_UPSTREAM_KEY_FILE` | — (client's own) | File with the provider key to send upstream (see above) |
 | `-upstream-key-header` | `PROMPTGATE_UPSTREAM_KEY_HEADER` | `Authorization` | Header that carries the provider key |
 | `-metrics-addr`   | `PROMPTGATE_METRICS_ADDR`   | — (off)          | Separate listener for Prometheus metrics (see below) |
@@ -486,8 +517,8 @@ Clients pick a provider with the base URL they configure in their SDK, here
   for the detectors it names. A detector that only the default
   `detector_modes` names keeps its mode on every route: a relaxed route does
   not relax it by accident.
-- **Everything else applies to all routes**: detectors, client keys and rate
-  limits.
+- **Everything else applies to all routes**: detectors, client keys, rate
+  limits and daily budgets.
 
 ### Reloading
 
@@ -509,7 +540,8 @@ promptgate check-config -config promptgate.json && kill -HUP "$(pidof promptgate
   with a restart; a reload that would change them logs a warning and applies the
   rest. The contents of the TLS files are picked up on their own, see
   [HTTPS](#https).
-- Clients keep their rate-limit usage unless the limit itself changed.
+- Clients keep their rate-limit usage unless the limit itself changed, and
+  what they used of their daily budget in any case.
 - In Docker, use `docker kill --signal HUP <container>`; in a systemd unit,
   `ExecReload=/bin/kill -HUP $MAINPID`. Windows has no `SIGHUP`, so a restart
   is needed there.
@@ -615,8 +647,13 @@ to the upstream like any other path.
 | `promptgate_findings_total` | counter | `detector`, `mode` that applied to it |
 | `promptgate_upstream_errors_total` | counter | — |
 | `promptgate_canary_leaks_total` | counter | `mode`, `streamed` |
+| `promptgate_tokens_total` | counter | `direction` (`input` or `output`), counted as for the [daily budget](#daily-budget) |
 | `promptgate_config_reloads_total` | counter | `result` (`success` or `error`) |
 | `promptgate_request_duration_seconds` | histogram | — (includes streamed responses) |
+
+Token counts are read from the responses, so with metrics or a daily
+budget the gateway asks the upstream for gzip itself and passes the body on
+uncompressed.
 
 Label values come from fixed sets, never from request content, so a client
 cannot create new series. Health checks are not counted. A useful alert is
@@ -629,7 +666,7 @@ sum(rate(promptgate_requests_total{action="blocked"}[5m]))
 
 [`examples/grafana-dashboard.json`](examples/grafana-dashboard.json) is a
 Grafana dashboard over all of these: requests by action, findings by detector,
-latency percentiles and reloads. Import it under *Dashboards → New → Import*
+latency percentiles, tokens and reloads. Import it under *Dashboards → New → Import*
 and pick your Prometheus data source at the top.
 
 ## Kubernetes
@@ -661,8 +698,9 @@ Clients then use `http://promptgate.promptgate` as their base URL.
   Outgoing traffic is limited to DNS and to HTTPS on public addresses, so a
   model server inside the cluster needs a rule of its own. The cluster's
   network plugin has to support policies, or they have no effect.
-- **Rate limits are counted per pod.** With two replicas a client can reach
-  up to twice `rate_limit`.
+- **Rate limits and daily budgets are counted per pod.** With two replicas a
+  client can reach up to twice `rate_limit`, `daily_requests` and
+  `daily_tokens`.
 - **Traffic inside the cluster is plain HTTP**, client keys included. Mount a
   certificate and set `tls_cert_file` and `tls_key_file` to encrypt it; the
   probes then need `scheme: HTTPS`.
@@ -707,6 +745,7 @@ Layout:
 cmd/promptgate     command-line entry point, flags, graceful shutdown
 internal/audit     the hash-chained audit log and its verification
 internal/auth      client keys: generation, hashing, lookup
+internal/budget    requests and tokens per client and day
 internal/config    the JSON configuration file
 internal/detect    Detector interface, built-in secret detectors, redaction
 internal/ratelimit token bucket per client

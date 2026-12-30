@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example to only log what is sent to a model on the same machine. Detectors
   that the default `detector_modes` names keep their mode on every route
   unless the route names them too.
+- `-daily-requests` and `-daily-tokens` (`PROMPTGATE_DAILY_REQUESTS`,
+  `PROMPTGATE_DAILY_TOKENS`) cap what each client may use per day. Tokens are
+  read from the upstream's responses, or estimated where it reports none.
+- The access log has the token counts of a request, and
+  `promptgate_tokens_total` adds them up. The example dashboard shows them.
+
+### Changed
+
+- With metrics or a daily budget, responses reach the client uncompressed: the
+  gateway has to read them to count tokens.
 
 ## [0.5.0] - 2026-12-29
 
