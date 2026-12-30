@@ -173,8 +173,9 @@ func parseUpstream(s string) (*url.URL, error) {
 	return u, nil
 }
 
-// parseRoutes reads the upstream, the key and the models of every route in
-// the configuration file. The prefixes are checked by proxy.New.
+// parseRoutes reads the upstream, the key, the models and the modes of every
+// route in the configuration file. The prefixes, and whether the detectors
+// that are given a mode exist, are checked by proxy.New.
 func parseRoutes(routes []config.Route) ([]proxy.Route, error) {
 	parsed := make([]proxy.Route, 0, len(routes))
 	for _, rt := range routes {
@@ -194,9 +195,21 @@ func parseRoutes(routes []config.Route) ([]proxy.Route, error) {
 		if err != nil {
 			return nil, fmt.Errorf("route %q: %w", rt.Path, err)
 		}
+		var mode proxy.Mode
+		if rt.Mode != nil {
+			if mode, err = proxy.ParseMode(*rt.Mode); err != nil {
+				return nil, fmt.Errorf("route %q: %w", rt.Path, err)
+			}
+		}
+		detectorModes := make(map[string]proxy.Mode, len(rt.DetectorModes))
+		for name, value := range rt.DetectorModes {
+			if detectorModes[name], err = proxy.ParseMode(value); err != nil {
+				return nil, fmt.Errorf("route %q: detector %q: %w", rt.Path, name, err)
+			}
+		}
 		parsed = append(parsed, proxy.Route{
 			Prefix: rt.Path, Upstream: u, UpstreamKey: key, UpstreamKeyHeader: rt.UpstreamKeyHeader,
-			AllowedModels: models,
+			AllowedModels: models, Mode: mode, DetectorModes: detectorModes,
 		})
 	}
 	return parsed, nil
@@ -563,16 +576,25 @@ func warnOpenCredential(logger *slog.Logger, opts options) {
 func logAttrs(opts options) []any {
 	routes := make(map[string]string, len(opts.routes))
 	routeModels := make(map[string][]string)
+	routeModes := make(map[string]string)
+	routeDetectorModes := make(map[string]map[string]proxy.Mode)
 	for _, rt := range opts.routes {
 		routes[rt.Prefix] = rt.Upstream.Redacted()
 		if len(rt.AllowedModels) > 0 {
 			routeModels[rt.Prefix] = rt.AllowedModels
 		}
+		if rt.Mode != "" {
+			routeModes[rt.Prefix] = string(rt.Mode)
+		}
+		if len(rt.DetectorModes) > 0 {
+			routeDetectorModes[rt.Prefix] = rt.DetectorModes
+		}
 	}
 	return []any{
 		"config", opts.configFile, "listen", opts.listen, "tls", opts.tlsCert != nil,
 		"upstream", opts.upstream.Redacted(), "routes", routes, "mode", string(opts.mode),
-		"detector_modes", opts.detectorModes, "uninspectable", string(opts.uninspectable),
+		"detector_modes", opts.detectorModes, "route_modes", routeModes,
+		"route_detector_modes", routeDetectorModes, "uninspectable", string(opts.uninspectable),
 		"pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow),
 		"allowed_models", opts.models, "route_allowed_models", routeModels, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),
 		"metrics_addr", opts.metricsAddr, "audit_file", opts.auditFile, "client_keys", opts.clientKeys.Len(),

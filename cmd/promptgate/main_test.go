@@ -160,6 +160,10 @@ func TestConfigFileValuesAreValidatedLikeFlags(t *testing.T) {
 			{"path": "/a", "upstream": "https://a.example", "upstream_key_header": "X-Api-Key"}]}`,
 		`route "/a": invalid model "gpt-*-mini"`: `{"upstream": "https://api.example", "routes": [
 			{"path": "/a", "upstream": "https://a.example", "allowed_models": ["gpt-*-mini"]}]}`,
+		`route "/a": unknown mode ""`: `{"upstream": "https://api.example", "routes": [
+			{"path": "/a", "upstream": "https://a.example", "mode": ""}]}`,
+		`route "/a": detector "jwt": unknown mode "off"`: `{"upstream": "https://api.example", "routes": [
+			{"path": "/a", "upstream": "https://a.example", "detector_modes": {"jwt": "off"}}]}`,
 	}
 	for want, doc := range cases {
 		_, err := parseOptions([]string{"-config", writeConfig(t, doc)}, env(nil), io.Discard)
@@ -496,7 +500,8 @@ func TestUpstreamKeyFile(t *testing.T) {
 func TestRoutesFromTheConfigFile(t *testing.T) {
 	path := writeConfig(t, `{"upstream": "https://api.example", "routes": [
 		{"path": "/gemini", "upstream": "https://user:hunter2@a.example", "upstream_key_file": "a.txt", "upstream_key_header": "x-api-key"},
-		{"path": "/local", "upstream": "http://localhost:11434", "allowed_models": ["qwen2.5-*"]}
+		{"path": "/local", "upstream": "http://localhost:11434", "allowed_models": ["qwen2.5-*"],
+		 "mode": "monitor", "detector_modes": {"private_key": "block"}}
 	]}`)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "a.txt"), []byte("provider-credential\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -517,7 +522,16 @@ func TestRoutesFromTheConfigFile(t *testing.T) {
 	if len(opts.routes[0].AllowedModels) != 0 || !slices.Equal(opts.routes[1].AllowedModels, []string{"qwen2.5-*"}) {
 		t.Errorf("models of the routes = %q and %q, want none and qwen2.5-*", opts.routes[0].AllowedModels, opts.routes[1].AllowedModels)
 	}
+	if rt := opts.routes[0]; rt.Mode != "" || len(rt.DetectorModes) != 0 {
+		t.Errorf("first route has the modes %q and %v, want none of its own", rt.Mode, rt.DetectorModes)
+	}
+	if rt := opts.routes[1]; rt.Mode != proxy.ModeMonitor || rt.DetectorModes["private_key"] != proxy.ModeBlock {
+		t.Errorf("second route has the modes %q and %v, want monitor and private_key=block", rt.Mode, rt.DetectorModes)
+	}
 	line := fmt.Sprint(logAttrs(opts)...)
+	if !strings.Contains(line, "/local:monitor") || !strings.Contains(line, "/local:map[private_key:block]") {
+		t.Errorf("log attributes = %s, want the modes of /local", line)
+	}
 	if !strings.Contains(line, "/local:[qwen2.5-*]") {
 		t.Errorf("log attributes = %s, want the models of /local", line)
 	}

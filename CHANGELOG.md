@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mode` and `detector_modes` in a route of the configuration file, for
+  example to only log what is sent to a model on the same machine. Detectors
+  that the default `detector_modes` names keep their mode on every route
+  unless the route names them too.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

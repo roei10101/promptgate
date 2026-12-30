@@ -49,11 +49,13 @@ type file struct {
 
 // Route is an entry of "routes": a path prefix with its own upstream.
 type Route struct {
-	Path              string   `json:"path"`
-	Upstream          string   `json:"upstream"`
-	UpstreamKeyFile   string   `json:"upstream_key_file"`
-	UpstreamKeyHeader string   `json:"upstream_key_header"`
-	AllowedModels     []string `json:"allowed_models"`
+	Path              string            `json:"path"`
+	Upstream          string            `json:"upstream"`
+	UpstreamKeyFile   string            `json:"upstream_key_file"`
+	UpstreamKeyHeader string            `json:"upstream_key_header"`
+	AllowedModels     []string          `json:"allowed_models"`
+	Mode              *string           `json:"mode"`
+	DetectorModes     map[string]string `json:"detector_modes"`
 }
 
 // Settings is what a configuration file sets.

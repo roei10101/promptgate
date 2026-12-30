@@ -12,7 +12,9 @@
     {
       "path": "/mistral",
       "upstream": "https://api.mistral.ai",
-      "allowed_models": ["mistral-small-*"]
+      "allowed_models": ["mistral-small-*"],
+      "mode": "block",
+      "detector_modes": { "email_address": "redact" }
     }
   ],
   "client_keys_file": "client-keys.txt",

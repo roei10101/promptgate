@@ -459,7 +459,9 @@ own, and `upstream` gets the rest:
     {
       "path": "/local",
       "upstream": "http://localhost:11434",
-      "allowed_models": ["llama3.1:8b"]
+      "allowed_models": ["llama3.1:8b"],
+      "mode": "monitor",
+      "detector_modes": { "private_key": "block" }
     }
   ]
 }
@@ -478,8 +480,14 @@ Clients pick a provider with the base URL they configure in their SDK, here
 - **A route can have its own [model allow-list](#model-allow-list).** Its
   `allowed_models` replaces the default list. A route without one keeps the
   default, so a new route never allows more by accident.
-- **Everything else applies to all routes**: modes, detectors, client keys and
-  rate limits.
+- **A route can have its own modes.** Here nothing sent to the local model
+  leaves the machine, so findings are only logged, except private keys. `mode`
+  replaces the default mode, and `detector_modes` wins over the default one
+  for the detectors it names. A detector that only the default
+  `detector_modes` names keeps its mode on every route: a relaxed route does
+  not relax it by accident.
+- **Everything else applies to all routes**: detectors, client keys and rate
+  limits.
 
 ### Reloading
 
