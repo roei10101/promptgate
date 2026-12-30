@@ -137,7 +137,7 @@ func promptSize(body []byte) int64 {
 // countsTokens reports whether the usage in responses is read. It is not
 // when nothing would come of it, because it takes the gateway to decompress
 // and parse them.
-func (g *gateway) countsTokens() bool { return g.cfg.Metrics != nil }
+func (g *gateway) countsTokens() bool { return g.cfg.Metrics != nil || g.cfg.Budget != nil }
 
 // meterResponse makes resp count its tokens while it is copied to the
 // client. The bytes that pass through are not changed or held back.

@@ -71,13 +71,16 @@ func (s *statusRecorder) Flush() {
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // logAccess writes one line per request once the response is complete, and
-// records the request in the metrics and the audit log.
+// records the request in the metrics, the audit log and the client's budget.
 //
 // The query string is left out on purpose: some clients put API keys in it.
 // Health checks are logged at debug level so frequent probes do not drown
 // the log at the default level.
 func (g *gateway) logAccess(r *http.Request, rec *statusRecorder, start time.Time) {
 	elapsed := time.Since(start)
+	if g.cfg.Budget != nil {
+		g.cfg.Budget.AddTokens(rec.client, rec.usage.input+rec.usage.output)
+	}
 	status := rec.status
 	if status == 0 {
 		// The handler returned without writing anything: net/http sends 200.
