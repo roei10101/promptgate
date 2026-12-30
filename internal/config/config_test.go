@@ -28,7 +28,9 @@ func TestParseAllSettings(t *testing.T) {
 		"canary_mode": "monitor",
 		"max_body_bytes": 2048,
 		"rate_limit": 120,
-		"rate_burst": 20
+		"rate_burst": 20,
+		"daily_requests": 5000,
+		"daily_tokens": 2000000
 	}`), "/etc/promptgate")
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +52,8 @@ func TestParseAllSettings(t *testing.T) {
 		"max-body-bytes": "2048",
 		"rate-limit":     "120",
 		"rate-burst":     "20",
+		"daily-requests": "5000",
+		"daily-tokens":   "2000000",
 
 		"upstream-key-file":   "/run/secrets/provider",
 		"upstream-key-header": "x-api-key",

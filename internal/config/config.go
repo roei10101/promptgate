@@ -44,6 +44,8 @@ type file struct {
 	MaxBodyBytes  *int64            `json:"max_body_bytes"`
 	RateLimit     *int64            `json:"rate_limit"`
 	RateBurst     *int64            `json:"rate_burst"`
+	DailyRequests *int64            `json:"daily_requests"`
+	DailyTokens   *int64            `json:"daily_tokens"`
 	Routes        []Route           `json:"routes"`
 }
 
@@ -152,6 +154,8 @@ func flagValues(f file, dir string) (map[string]string, error) {
 		"max-body-bytes": f.MaxBodyBytes,
 		"rate-limit":     f.RateLimit,
 		"rate-burst":     f.RateBurst,
+		"daily-requests": f.DailyRequests,
+		"daily-tokens":   f.DailyTokens,
 	} {
 		if n != nil {
 			values[name] = strconv.FormatInt(*n, 10)

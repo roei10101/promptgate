@@ -166,6 +166,27 @@ func TestReloadKeepsRateLimitUsage(t *testing.T) {
 	}
 }
 
+func TestReloadKeepsBudgetUsage(t *testing.T) {
+	key := auth.NewKey()
+	entry, err := auth.Entry("app", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := `, "mode": "monitor", "client_keys_file": "` + writeFile(t, "keys.txt", entry) + `"`
+	tg := newTestGateway(t, base+`, "daily_requests": 1`, nil)
+	if got := tg.send(key); got != http.StatusOK {
+		t.Fatalf("first request: status = %d, want 200", got)
+	}
+
+	tg.reloadWith(base + `, "daily_requests": 2`)
+	if got := tg.send(key); got != http.StatusOK {
+		t.Errorf("one more request under the raised budget: status = %d, want 200", got)
+	}
+	if got := tg.send(key); got != http.StatusTooManyRequests {
+		t.Errorf("third request: status = %d, want 429", got)
+	}
+}
+
 func TestReloadWarnsAboutListenerSettings(t *testing.T) {
 	tg := newTestGateway(t, "", nil)
 	// Twice: the warning has to stay as long as file and listener differ.

@@ -122,6 +122,7 @@ func (g *gateway) load() (options, http.Handler, error) {
 		// A new limiter would hand every client a full burst.
 		opts.rateLimiter = g.opts.rateLimiter
 	}
+	opts.budget.ContinueFrom(g.opts.budget)
 	handler, err := newHandler(opts, g.logger, g.metrics, g.audit)
 	if err != nil {
 		return options{}, nil, err

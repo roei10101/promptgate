@@ -22,6 +22,7 @@ import (
 
 	"github.com/roei10101/promptgate/internal/audit"
 	"github.com/roei10101/promptgate/internal/auth"
+	"github.com/roei10101/promptgate/internal/budget"
 	"github.com/roei10101/promptgate/internal/config"
 	"github.com/roei10101/promptgate/internal/detect"
 	"github.com/roei10101/promptgate/internal/metrics"
@@ -88,6 +89,7 @@ type options struct {
 	maxBodyBytes  int64
 	clientKeys    *auth.Keys
 	rateLimiter   *ratelimit.Limiter
+	budget        *budget.Budget
 	upstreamKey   string
 	keyHeader     string
 	showVersion   bool
@@ -238,6 +240,25 @@ func newRateLimiter(rate, burst string) (*ratelimit.Limiter, error) {
 	return ratelimit.New(perMinute, size)
 }
 
+// newBudget builds the budget for -daily-requests and -daily-tokens, or
+// returns nil when both are off.
+func newBudget(requests, tokens string) (*budget.Budget, error) {
+	var (
+		limits budget.Limits
+		err    error
+	)
+	if limits.Requests, err = strconv.ParseInt(requests, 10, 64); err != nil {
+		return nil, fmt.Errorf("invalid daily-requests %q: want a number of requests, or 0 for no limit", requests)
+	}
+	if limits.Tokens, err = strconv.ParseInt(tokens, 10, 64); err != nil {
+		return nil, fmt.Errorf("invalid daily-tokens %q: want a number of tokens, or 0 for no limit", tokens)
+	}
+	if limits == (budget.Limits{}) {
+		return nil, nil
+	}
+	return budget.New(limits)
+}
+
 // loadTLS reads the certificate for the listener, or returns nil when
 // neither file is set.
 func loadTLS(certFile, keyFile string) (*tlscert.Source, error) {
@@ -346,6 +367,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		"requests per minute each client may send, 0 for no limit; needs -client-keys-file (env PROMPTGATE_RATE_LIMIT)")
 	rateBurst := fs.String("rate-burst", "0",
 		"requests a client may send at once, 0 for the same number as -rate-limit (env PROMPTGATE_RATE_BURST)")
+	dailyRequests := fs.String("daily-requests", "0",
+		"requests each client may send per day (UTC), 0 for no limit; needs -client-keys-file (env PROMPTGATE_DAILY_REQUESTS)")
+	dailyTokens := fs.String("daily-tokens", "0",
+		"input and output tokens each client may use per day (UTC), 0 for no limit; needs -client-keys-file (env PROMPTGATE_DAILY_TOKENS)")
 	upstreamKeyFile := fs.String("upstream-key-file", "",
 		"file holding the provider API key, sent upstream in place of the client's credentials (default: pass the client's through) (env PROMPTGATE_UPSTREAM_KEY_FILE)")
 	upstreamKeyHeader := fs.String("upstream-key-header", "Authorization",
@@ -419,6 +444,9 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if opts.rateLimiter, err = newRateLimiter(*rateLimit, *rateBurst); err != nil {
 		return options{}, err
 	}
+	if opts.budget, err = newBudget(*dailyRequests, *dailyTokens); err != nil {
+		return options{}, err
+	}
 	if *upstreamKeyFile != "" {
 		if opts.upstreamKey, err = readUpstreamKey(*upstreamKeyFile); err != nil {
 			return options{}, err
@@ -453,6 +481,7 @@ func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics, aud
 		Audit:         auditLog,
 		ClientKeys:    opts.clientKeys,
 		RateLimiter:   opts.rateLimiter,
+		Budget:        opts.budget,
 		UpstreamKey:   opts.upstreamKey,
 
 		UpstreamKeyHeader:   opts.keyHeader,
@@ -598,7 +627,7 @@ func logAttrs(opts options) []any {
 		"pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow),
 		"allowed_models", opts.models, "route_allowed_models", routeModels, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),
 		"metrics_addr", opts.metricsAddr, "audit_file", opts.auditFile, "client_keys", opts.clientKeys.Len(),
-		"rate_limited", opts.rateLimiter != nil, "upstream_key", opts.upstreamKey != "",
+		"rate_limited", opts.rateLimiter != nil, "daily_budget", opts.budget != nil, "upstream_key", opts.upstreamKey != "",
 	}
 }
 

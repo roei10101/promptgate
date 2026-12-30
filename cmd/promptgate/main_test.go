@@ -57,6 +57,9 @@ func TestParseOptionsDefaults(t *testing.T) {
 	if opts.rateLimiter != nil {
 		t.Error("rate limiter set, want no limit by default")
 	}
+	if opts.budget != nil {
+		t.Error("budget set, want none by default")
+	}
 	if opts.upstream.String() != "https://api.example" {
 		t.Errorf("upstream = %s", opts.upstream)
 	}
@@ -245,6 +248,9 @@ func TestParseOptionsRejectsBadInput(t *testing.T) {
 		"rate limit must be 1 to": {"-upstream", "https://api.example", "-rate-limit", "1000001"},
 		"invalid rate-burst":      {"-upstream", "https://api.example", "-rate-limit", "10", "-rate-burst", "-1"},
 		"has no effect without":   {"-upstream", "https://api.example", "-rate-burst", "10"},
+		"invalid daily-requests":  {"-upstream", "https://api.example", "-daily-requests", "many"},
+		"invalid daily-tokens":    {"-upstream", "https://api.example", "-daily-tokens", "2M"},
+		"cannot be negative":      {"-upstream", "https://api.example", "-daily-tokens", "-1"},
 		"must be set together":    {"-upstream", "https://api.example", "-tls-cert-file", "tls.crt"},
 		"read TLS certificate":    {"-upstream", "https://api.example", "-tls-cert-file", "no.crt", "-tls-key-file", "no.key"},
 		"unknown upstream key":    {"-upstream", "https://api.example", "-upstream-key-header", "Cookie"},
@@ -276,6 +282,7 @@ func TestCheckConfigReportsWhatWouldFailAtStartup(t *testing.T) {
 		"unknown mode":         `{"upstream": "https://api.example", "mode": "shrug"}`,
 		"email_address":        `{"upstream": "https://api.example", "detector_modes": {"email_address": "redact"}}`,
 		"needs client keys":    `{"upstream": "https://api.example", "rate_limit": 60}`,
+		"budget needs client":  `{"upstream": "https://api.example", "daily_tokens": 1000}`,
 		`invalid route "/a/"`:  `{"upstream": "https://api.example", "routes": [{"path": "/a/", "upstream": "https://a.example"}]}`,
 		"invalid listen":       `{"upstream": "https://api.example", "listen": "localhost"}`,
 		"invalid metrics-addr": `{"upstream": "https://api.example", "metrics_addr": ":99999"}`,
