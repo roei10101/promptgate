@@ -158,6 +158,52 @@ func TestRouteCanHaveItsOwnModels(t *testing.T) {
 	}
 }
 
+func TestRouteCanHaveItsOwnModes(t *testing.T) {
+	up := newUpstream(t)
+	gw, _ := newGatewayWithCredentials(t, up, Config{
+		Mode:          ModeBlock,
+		DetectorModes: map[string]Mode{"aws_access_key_id": ModeRedact},
+		Routes: []Route{
+			{Prefix: "/plain", Upstream: mustURL(t, up.URL)},
+			{Prefix: "/local", Upstream: mustURL(t, up.URL), Mode: ModeMonitor},
+			{Prefix: "/strict", Upstream: mustURL(t, up.URL), DetectorModes: map[string]Mode{"aws_access_key_id": ModeBlock}},
+			{Prefix: "/github", Upstream: mustURL(t, up.URL), DetectorModes: map[string]Mode{"github_token": ModeMonitor}},
+		},
+	})
+	cases := []struct {
+		path, secret, want string
+	}{
+		{"/v1/x", fakeGitHub, "blocked"},
+		{"/v1/x", fakeAWS, "redacted"},
+		{"/plain/v1/x", fakeGitHub, "blocked"},
+		{"/plain/v1/x", fakeAWS, "redacted"},
+		{"/local/v1/x", fakeGitHub, "monitored"},
+		// A detector singled out for every request is not relaxed by the
+		// mode of a route, only by naming it there.
+		{"/local/v1/x", fakeAWS, "redacted"},
+		{"/strict/v1/x", fakeAWS, "blocked"},
+		{"/strict/v1/x", fakeGitHub, "blocked"},
+		{"/github/v1/x", fakeGitHub, "monitored"},
+		{"/github/v1/x", fakeAWS, "redacted"},
+	}
+	for _, tc := range cases {
+		before := len(up.seen())
+		resp, _ := post(t, gw+tc.path, "application/json", chatBody("key "+tc.secret))
+		if got := resp.Header.Get(ActionHeader); got != tc.want {
+			t.Errorf("%s with %.4s…: action = %q, want %q", tc.path, tc.secret, got, tc.want)
+			continue
+		}
+		seen := up.seen()[before:]
+		if forwarded := len(seen) == 1; forwarded == (tc.want == "blocked") {
+			t.Errorf("%s with %.4s…: %s, but upstream saw %d requests", tc.path, tc.secret, tc.want, len(seen))
+			continue
+		}
+		if tc.want != "blocked" && strings.Contains(seen[0].Body, tc.secret) != (tc.want == "monitored") {
+			t.Errorf("%s with %.4s…: %s, but upstream got %s", tc.path, tc.secret, tc.want, seen[0].Body)
+		}
+	}
+}
+
 func TestUpstreamErrorNamesTheHost(t *testing.T) {
 	down := httptest.NewServer(nil)
 	host := mustURL(t, down.URL).Host
@@ -188,6 +234,9 @@ func TestNewRejectsRoutes(t *testing.T) {
 		"route /a: upstream scheme":    {{Prefix: "/a", Upstream: mustURL(t, "ftp://api.example")}},
 		"route /a: the upstream key":   {{Prefix: "/a", Upstream: ok, UpstreamKey: "two words"}},
 		"route /a: unknown upstream k": {{Prefix: "/a", Upstream: ok, UpstreamKey: "k", UpstreamKeyHeader: "Cookie"}},
+
+		`route /a: unknown mode "off"`:       {{Prefix: "/a", Upstream: ok, Mode: "off"}},
+		`route /a: detector mode for "nope"`: {{Prefix: "/a", Upstream: ok, DetectorModes: map[string]Mode{"nope": ModeBlock}}},
 	}
 	for want, routes := range cases {
 		_, err := New(Config{Upstream: ok, Routes: routes})

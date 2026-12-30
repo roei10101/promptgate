@@ -3,6 +3,7 @@ package proxy
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http/httputil"
 	"net/url"
 	"regexp"
@@ -27,6 +28,13 @@ type Route struct {
 	// AllowedModels replaces Config.AllowedModels for this route, whose
 	// upstream has models of its own. When empty, Config's list applies.
 	AllowedModels []string
+	// Mode replaces Config.Mode for this route. When empty, Config's applies.
+	Mode Mode
+	// DetectorModes adds to Config.DetectorModes for this route and wins
+	// where both name a detector. A detector that only Config names keeps
+	// that mode even if the route sets Mode, so that relaxing a route does
+	// not relax the detectors that were singled out for every request.
+	DetectorModes map[string]Mode
 }
 
 // routePrefix is what a prefix may look like: segments of characters that
@@ -62,6 +70,29 @@ func checkRoutes(routes []Route) ([]Route, error) {
 	return sorted, nil
 }
 
+// inheritModes fills in what the routes leave to the gateway's own modes, so
+// that every route holds the modes in effect for it.
+func inheritModes(routes []Route, mode Mode, detectorModes map[string]Mode) {
+	for i := range routes {
+		rt := &routes[i]
+		if rt.Mode == "" {
+			rt.Mode = mode
+		}
+		modes := make(map[string]Mode, len(detectorModes)+len(rt.DetectorModes))
+		maps.Copy(modes, detectorModes)
+		maps.Copy(modes, rt.DetectorModes)
+		rt.DetectorModes = modes
+	}
+}
+
+// modeFor returns the mode that applies to findings of one detector.
+func (rt Route) modeFor(detector string) Mode {
+	if m, ok := rt.DetectorModes[detector]; ok {
+		return m
+	}
+	return rt.Mode
+}
+
 // checkUpstream reports whether u can be forwarded to.
 func checkUpstream(u *url.URL) error {
 	if u == nil || u.Host == "" {
@@ -94,6 +125,8 @@ func (g *gateway) routeFor(u *url.URL) Route {
 		UpstreamKey:       g.cfg.UpstreamKey,
 		UpstreamKeyHeader: g.cfg.UpstreamKeyHeader,
 		AllowedModels:     g.cfg.AllowedModels,
+		Mode:              g.cfg.Mode,
+		DetectorModes:     g.cfg.DetectorModes,
 	}
 }
 

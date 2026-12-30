@@ -131,7 +131,7 @@ type Config struct {
 	// DetectorModes overrides Mode for individual detectors, keyed by
 	// detector name. A request is blocked if any of its findings is in
 	// block mode; otherwise findings in redact mode are redacted and the
-	// rest are only logged.
+	// rest are only logged. A route can have modes of its own.
 	DetectorModes map[string]Mode
 	// AllowedModels, when non-empty, limits the "model" field of JSON
 	// requests to these names; an entry ending in "*" is a prefix. Requests
@@ -225,6 +225,12 @@ func New(cfg Config) (http.Handler, error) {
 	if cfg.Routes, err = checkRoutes(cfg.Routes); err != nil {
 		return nil, err
 	}
+	for _, rt := range cfg.Routes {
+		if err := checkRouteModes(rt, cfg.Detectors, cfg.ToolResultDetectors); err != nil {
+			return nil, fmt.Errorf("route %s: %w", rt.Prefix, err)
+		}
+	}
+	inheritModes(cfg.Routes, cfg.Mode, cfg.DetectorModes)
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -332,7 +338,8 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		return false
 	}
 
-	if allowed := g.routeFor(r.URL).AllowedModels; len(allowed) > 0 {
+	route := g.routeFor(r.URL)
+	if allowed := route.AllowedModels; len(allowed) > 0 {
 		for _, model := range requestModels(body) {
 			if modelAllowed(allowed, model) {
 				continue
@@ -346,7 +353,7 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 		}
 	}
 
-	shouldRedact := func(detector string) bool { return g.modeFor(detector) == ModeRedact }
+	shouldRedact := func(detector string) bool { return route.modeFor(detector) == ModeRedact }
 	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors, g.cfg.ToolResultDetectors, shouldRedact)
 	if !ok {
 		if g.uninspectable(w, r, http.StatusBadRequest, "body is not a single valid JSON document") {
@@ -355,8 +362,8 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	} else if len(violations) > 0 {
 		sortViolations(violations)
 		recorderOf(r.Context()).violations = violations
-		action, blocking := g.decide(violations)
-		g.cfg.Metrics.observeFindings(violations, g.modeFor)
+		action, blocking := route.decide(violations)
+		g.cfg.Metrics.observeFindings(violations, route.modeFor)
 		g.cfg.Logger.Warn("sensitive data in request", "request_id", RequestID(r.Context()),
 			"action", string(action), "method", r.Method, "path", r.URL.Path,
 			"detectors", detectorNames(violations), "findings", len(violations))
@@ -381,21 +388,13 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	return false
 }
 
-// modeFor returns the mode that applies to findings of one detector.
-func (g *gateway) modeFor(detector string) Mode {
-	if m, ok := g.cfg.DetectorModes[detector]; ok {
-		return m
-	}
-	return g.cfg.Mode
-}
-
 // decide picks what happens to a request from the modes of its findings:
 // block wins over redact, which wins over monitor. blocking holds the
 // violations that caused a block.
-func (g *gateway) decide(violations []Violation) (action Mode, blocking []Violation) {
+func (rt Route) decide(violations []Violation) (action Mode, blocking []Violation) {
 	action = ModeMonitor
 	for _, v := range violations {
-		switch g.modeFor(v.Detector) {
+		switch rt.modeFor(v.Detector) {
 		case ModeBlock:
 			action = ModeBlock
 			blocking = append(blocking, v)
@@ -426,6 +425,16 @@ func checkDetectorModes(modes map[string]Mode, sets ...[]detect.Detector) error 
 		}
 	}
 	return nil
+}
+
+// checkRouteModes reports modes of a route that could not take effect.
+func checkRouteModes(rt Route, sets ...[]detect.Detector) error {
+	if rt.Mode != "" {
+		if _, err := ParseMode(string(rt.Mode)); err != nil {
+			return err
+		}
+	}
+	return checkDetectorModes(rt.DetectorModes, sets...)
 }
 
 // uninspectable applies the configured policy to a body the gateway could
