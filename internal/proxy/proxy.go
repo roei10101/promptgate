@@ -259,6 +259,11 @@ func New(cfg Config) (http.Handler, error) {
 		// reach the client token by token.
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, errUpgradeUnscannable) {
+				w.Header().Set(ActionHeader, "rejected")
+				writeError(w, r, http.StatusBadGateway, "promptgate_uninspectable", "response rejected: "+err.Error(), nil)
+				return
+			}
 			cfg.Logger.Error("upstream request failed", "request_id", RequestID(r.Context()),
 				"method", r.Method, "upstream", r.URL.Host, "path", r.URL.Path, "error", err.Error())
 			cfg.Metrics.observeUpstreamError()

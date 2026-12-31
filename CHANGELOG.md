@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With metrics or a daily budget, responses reach the client uncompressed: the
   gateway has to read them to count tokens.
 
+### Fixed
+
+- With canaries set, a websocket upgrade hung without an answer. It now
+  follows `-uninspectable`: refused with `502` by default, or passed through
+  unscanned.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

@@ -36,11 +36,25 @@ func ParseCanaryMode(s string) (CanaryMode, error) {
 // a canary turns up in it; the reverse proxy then aborts the connection.
 var errCanaryLeak = errors.New("response contains a system-prompt canary")
 
+// errUpgradeUnscannable refuses an upstream's switch to another protocol.
+// The reverse proxy hijacks the connection for a 101 answer whatever its
+// status is changed to, so only an error keeps it from doing that.
+var errUpgradeUnscannable = errors.New("an upgraded connection cannot be scanned for canaries")
+
 // scanResponse is the reverse proxy's ModifyResponse hook when canaries are
 // configured. Bodies up to MaxBodyBytes are read in full and withheld when
 // they leak a canary; larger ones are scanned as they pass through.
 func (g *gateway) scanResponse(resp *http.Response) error {
 	if resp.Body == nil || resp.Body == http.NoBody {
+		return nil
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// The body is a two-way connection, such as a websocket. Reading it
+		// here would wait for its end before the client gets any answer.
+		g.logUnscannable(resp, errUpgradeUnscannable.Error())
+		if g.cfg.Uninspectable == UninspectableReject {
+			return errUpgradeUnscannable
+		}
 		return nil
 	}
 	if isEventStream(resp.Header.Get("Content-Type")) {
@@ -88,14 +102,18 @@ func (g *gateway) scanResponse(resp *http.Response) error {
 // unscannableResponse applies the policy for bodies that cannot be
 // inspected to a response.
 func (g *gateway) unscannableResponse(resp *http.Response, reason string) error {
-	r := resp.Request
-	g.cfg.Logger.Warn("response could not be scanned for canaries", "request_id", RequestID(r.Context()),
-		"policy", string(g.cfg.Uninspectable), "method", r.Method, "path", r.URL.Path, "reason", reason)
+	g.logUnscannable(resp, reason)
 	if g.cfg.Uninspectable == UninspectableReject {
 		_ = resp.Body.Close()
 		g.withholdResponse(resp, "promptgate_uninspectable", "response rejected: "+reason)
 	}
 	return nil
+}
+
+func (g *gateway) logUnscannable(resp *http.Response, reason string) {
+	r := resp.Request
+	g.cfg.Logger.Warn("response could not be scanned for canaries", "request_id", RequestID(r.Context()),
+		"policy", string(g.cfg.Uninspectable), "method", r.Method, "path", r.URL.Path, "reason", reason)
 }
 
 func (g *gateway) logCanaryLeak(resp *http.Response, streamed bool) {

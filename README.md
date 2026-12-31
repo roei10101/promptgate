@@ -309,8 +309,8 @@ promptgate -upstream https://api.openai.com -canaries 'pg-canary-7f3a9c2e,pg-can
 response`) and counts it. Canaries must be at least 8 characters of ASCII
 letters, digits, `-`, `_`, `.` or `:`: those are never escaped in JSON, so
 they can be matched as written. With canaries set, the gateway asks the
-upstream for gzip itself and decodes it; a response in any other encoding
-follows `-uninspectable`.
+upstream for gzip itself and decodes it; a response in any other encoding,
+or one that turns the connection into a websocket, follows `-uninspectable`.
 
 ## Access control
 
@@ -716,6 +716,9 @@ clients. Known gaps, most of which are on the roadmap:
 - Only bodies with a JSON content type are inspected. Bodies sent with another
   content type pass through, so a client that labels a JSON body as
   `text/plain` is not inspected (most LLM APIs reject such requests).
+- Websocket messages are not inspected in either direction. Without canaries
+  such a connection passes through; with canaries it is rejected by default
+  (see `-uninspectable`).
 - Compressed bodies are only decompressed for gzip; other encodings are
   rejected by default (see `-uninspectable`).
 - Only request bodies are scanned for secrets — not headers, URLs or
