@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/roei10101/promptgate/internal/detect"
 )
 
 func mustURL(t *testing.T, s string) *url.URL {
@@ -204,6 +206,43 @@ func TestRouteCanHaveItsOwnModes(t *testing.T) {
 	}
 }
 
+func TestRouteCanHaveItsOwnDetectors(t *testing.T) {
+	up := newUpstream(t)
+	none := []detect.Detector{}
+	withPII := append(detect.Secrets(), detect.PII()...)
+	gw, _ := newGatewayWithCredentials(t, up, Config{
+		ToolResultDetectors: detect.Injection(),
+		// Only runs on /pii, and keeps this mode there.
+		DetectorModes: map[string]Mode{"email_address": ModeRedact},
+		Routes: []Route{
+			{Prefix: "/plain", Upstream: mustURL(t, up.URL)},
+			{Prefix: "/pii", Upstream: mustURL(t, up.URL), Detectors: withPII},
+			{Prefix: "/tools", Upstream: mustURL(t, up.URL), ToolResultDetectors: none},
+		},
+	})
+	email := chatBody("write to dana@corp.test")
+	secret := chatBody("key " + fakeGitHub)
+	tool := `{"messages":[{"role":"tool","tool_call_id":"c1","content":"` + injected + `"}]}`
+	for _, tc := range []struct {
+		path, body, want string
+	}{
+		{"/v1/x", email, ""},
+		{"/v1/x", tool, "blocked"},
+		{"/plain/v1/x", email, ""},
+		{"/plain/v1/x", tool, "blocked"},
+		{"/pii/v1/x", email, "redacted"},
+		{"/pii/v1/x", secret, "blocked"},
+		{"/pii/v1/x", tool, "blocked"},
+		{"/tools/v1/x", tool, ""},
+		{"/tools/v1/x", secret, "blocked"},
+	} {
+		resp, _ := post(t, gw+tc.path, "application/json", tc.body)
+		if got := resp.Header.Get(ActionHeader); got != tc.want {
+			t.Errorf("%s with %s: action = %q, want %q", tc.path, tc.body, got, tc.want)
+		}
+	}
+}
+
 func TestUpstreamErrorNamesTheHost(t *testing.T) {
 	down := httptest.NewServer(nil)
 	host := mustURL(t, down.URL).Host
@@ -237,6 +276,12 @@ func TestNewRejectsRoutes(t *testing.T) {
 
 		`route /a: unknown mode "off"`:       {{Prefix: "/a", Upstream: ok, Mode: "off"}},
 		`route /a: detector mode for "nope"`: {{Prefix: "/a", Upstream: ok, DetectorModes: map[string]Mode{"nope": ModeBlock}}},
+
+		// Runs on another route, but not on this one.
+		`route /a: detector mode for "email_address"`: {
+			{Prefix: "/a", Upstream: ok, DetectorModes: map[string]Mode{"email_address": ModeBlock}},
+			{Prefix: "/b", Upstream: ok, Detectors: detect.PII()},
+		},
 	}
 	for want, routes := range cases {
 		_, err := New(Config{Upstream: ok, Routes: routes})

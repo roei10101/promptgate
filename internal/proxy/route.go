@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/roei10101/promptgate/internal/detect"
 )
 
 // Route sends the requests under a path prefix to an upstream of their own.
@@ -35,6 +37,11 @@ type Route struct {
 	// that mode even if the route sets Mode, so that relaxing a route does
 	// not relax the detectors that were singled out for every request.
 	DetectorModes map[string]Mode
+	// Detectors replaces Config.Detectors for this route, and
+	// ToolResultDetectors Config.ToolResultDetectors. When nil, Config's
+	// apply; an empty list runs none.
+	Detectors           []detect.Detector
+	ToolResultDetectors []detect.Detector
 }
 
 // routePrefix is what a prefix may look like: segments of characters that
@@ -68,6 +75,20 @@ func checkRoutes(routes []Route) ([]Route, error) {
 	}
 	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i].Prefix) > len(sorted[j].Prefix) })
 	return sorted, nil
+}
+
+// inheritDetectors fills in the detectors of the routes that have none of
+// their own.
+func inheritDetectors(routes []Route, detectors, toolResult []detect.Detector) {
+	for i := range routes {
+		rt := &routes[i]
+		if rt.Detectors == nil {
+			rt.Detectors = detectors
+		}
+		if rt.ToolResultDetectors == nil {
+			rt.ToolResultDetectors = toolResult
+		}
+	}
 }
 
 // inheritModes fills in what the routes leave to the gateway's own modes, so
@@ -121,12 +142,14 @@ func (g *gateway) routeFor(u *url.URL) Route {
 		}
 	}
 	return Route{
-		Upstream:          g.cfg.Upstream,
-		UpstreamKey:       g.cfg.UpstreamKey,
-		UpstreamKeyHeader: g.cfg.UpstreamKeyHeader,
-		AllowedModels:     g.cfg.AllowedModels,
-		Mode:              g.cfg.Mode,
-		DetectorModes:     g.cfg.DetectorModes,
+		Upstream:            g.cfg.Upstream,
+		UpstreamKey:         g.cfg.UpstreamKey,
+		UpstreamKeyHeader:   g.cfg.UpstreamKeyHeader,
+		AllowedModels:       g.cfg.AllowedModels,
+		Mode:                g.cfg.Mode,
+		DetectorModes:       g.cfg.DetectorModes,
+		Detectors:           g.cfg.Detectors,
+		ToolResultDetectors: g.cfg.ToolResultDetectors,
 	}
 }
 

@@ -121,7 +121,8 @@ type Config struct {
 	Mode Mode
 	// Uninspectable defaults to UninspectableReject.
 	Uninspectable Uninspectable
-	// Detectors defaults to detect.Secrets().
+	// Detectors defaults to detect.Secrets(). A route can have a set of its
+	// own, and another one for tool results.
 	Detectors []detect.Detector
 	// ToolResultDetectors run in addition to Detectors, but only on the
 	// tool results and documents inside a request (OpenAI tool messages,
@@ -202,9 +203,6 @@ func New(cfg Config) (http.Handler, error) {
 	if cfg.Detectors == nil {
 		cfg.Detectors = detect.Secrets()
 	}
-	if err := checkDetectorModes(cfg.DetectorModes, cfg.Detectors, cfg.ToolResultDetectors); err != nil {
-		return nil, err
-	}
 	for _, c := range cfg.Canaries {
 		if err := checkCanary(c); err != nil {
 			return nil, err
@@ -232,10 +230,18 @@ func New(cfg Config) (http.Handler, error) {
 	if cfg.Routes, err = checkRoutes(cfg.Routes); err != nil {
 		return nil, err
 	}
+	inheritDetectors(cfg.Routes, cfg.Detectors, cfg.ToolResultDetectors)
+	sets := [][]detect.Detector{cfg.Detectors, cfg.ToolResultDetectors}
 	for _, rt := range cfg.Routes {
-		if err := checkRouteModes(rt, cfg.Detectors, cfg.ToolResultDetectors); err != nil {
+		if err := checkRouteModes(rt); err != nil {
 			return nil, fmt.Errorf("route %s: %w", rt.Prefix, err)
 		}
+		sets = append(sets, rt.Detectors, rt.ToolResultDetectors)
+	}
+	// The default modes hold on every route, so they may also name a
+	// detector that only runs on one of them.
+	if err := checkDetectorModes(cfg.DetectorModes, sets...); err != nil {
+		return nil, err
 	}
 	inheritModes(cfg.Routes, cfg.Mode, cfg.DetectorModes)
 	if cfg.Logger == nil {
@@ -377,7 +383,7 @@ func (g *gateway) inspect(w http.ResponseWriter, r *http.Request) (done bool) {
 	}
 
 	shouldRedact := func(detector string) bool { return route.modeFor(detector) == ModeRedact }
-	violations, redacted, ok := inspectJSON(body, g.cfg.Detectors, g.cfg.ToolResultDetectors, shouldRedact)
+	violations, redacted, ok := inspectJSON(body, route.Detectors, route.ToolResultDetectors, shouldRedact)
 	if !ok {
 		if g.uninspectable(w, r, http.StatusBadRequest, "body is not a single valid JSON document") {
 			return true
@@ -454,13 +460,13 @@ func checkDetectorModes(modes map[string]Mode, sets ...[]detect.Detector) error 
 }
 
 // checkRouteModes reports modes of a route that could not take effect.
-func checkRouteModes(rt Route, sets ...[]detect.Detector) error {
+func checkRouteModes(rt Route) error {
 	if rt.Mode != "" {
 		if _, err := ParseMode(string(rt.Mode)); err != nil {
 			return err
 		}
 	}
-	return checkDetectorModes(rt.DetectorModes, sets...)
+	return checkDetectorModes(rt.DetectorModes, rt.Detectors, rt.ToolResultDetectors)
 }
 
 // uninspectable applies the configured policy to a body the gateway could
