@@ -14,7 +14,9 @@
       "upstream": "https://api.mistral.ai",
       "allowed_models": ["mistral-small-*"],
       "mode": "block",
-      "detector_modes": { "email_address": "redact" }
+      "detector_modes": { "email_address": "redact" },
+      "pii": true,
+      "injection": false
     }
   ],
   "client_keys_file": "client-keys.txt",

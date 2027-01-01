@@ -33,7 +33,8 @@ revised as the design becomes clearer.
 - [x] Multiple upstreams with path-based routing
 - [x] Model allow-list per route
 - [x] Modes per route, for all detectors or single ones
-- [ ] Detectors per route, and policies per client
+- [x] Detectors per route
+- [ ] Policies per client
 - [x] Model allow-list (reject requests for models that are not approved)
 - [x] Hot reload of configuration on SIGHUP
 

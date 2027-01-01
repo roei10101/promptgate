@@ -104,17 +104,17 @@ func TestParseRoutes(t *testing.T) {
 		{"path": "/gemini", "upstream": "https://a.example", "upstream_key_file": "a.txt", "upstream_key_header": "X-Api-Key"},
 		{"path": "/mistral", "upstream": "https://m.example", "upstream_key_file": "/run/secrets/m"},
 		{"path": "/local", "upstream": "http://localhost:11434", "allowed_models": ["llama3.1:8b", "qwen2.5-*"],
-		 "mode": "monitor", "detector_modes": {"private_key": "block"}}
+		 "mode": "monitor", "detector_modes": {"private_key": "block"}, "pii": false}
 	]}`), "conf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	monitor := "monitor"
+	monitor, off := "monitor", false
 	want := []Route{
-		{"/gemini", "https://a.example", filepath.Join("conf", "a.txt"), "X-Api-Key", nil, nil, nil},
-		{"/mistral", "https://m.example", "/run/secrets/m", "", nil, nil, nil},
-		{"/local", "http://localhost:11434", "", "", []string{"llama3.1:8b", "qwen2.5-*"},
-			&monitor, map[string]string{"private_key": "block"}},
+		{Path: "/gemini", Upstream: "https://a.example", UpstreamKeyFile: filepath.Join("conf", "a.txt"), UpstreamKeyHeader: "X-Api-Key"},
+		{Path: "/mistral", Upstream: "https://m.example", UpstreamKeyFile: "/run/secrets/m"},
+		{Path: "/local", Upstream: "http://localhost:11434", AllowedModels: []string{"llama3.1:8b", "qwen2.5-*"},
+			Mode: &monitor, DetectorModes: map[string]string{"private_key": "block"}, PII: &off},
 	}
 	if !reflect.DeepEqual(got.Routes, want) {
 		t.Errorf("got  %v\nwant %v", got.Routes, want)

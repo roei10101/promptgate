@@ -58,6 +58,8 @@ type Route struct {
 	AllowedModels     []string          `json:"allowed_models"`
 	Mode              *string           `json:"mode"`
 	DetectorModes     map[string]string `json:"detector_modes"`
+	PII               *bool             `json:"pii"`
+	Injection         *bool             `json:"injection"`
 }
 
 // Settings is what a configuration file sets.

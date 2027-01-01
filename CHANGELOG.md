@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example to only log what is sent to a model on the same machine. Detectors
   that the default `detector_modes` names keep their mode on every route
   unless the route names them too.
+- `pii` and `injection` in a route turn these detectors on or off for it, for
+  example to look for personal data only in what leaves the machine. The
+  default `detector_modes` may now name a detector that runs on a route only.
 - `-daily-requests` and `-daily-tokens` (`PROMPTGATE_DAILY_REQUESTS`,
   `PROMPTGATE_DAILY_TOKENS`) cap what each client may use per day. Tokens are
   read from the upstream's responses, or estimated where it reports none.

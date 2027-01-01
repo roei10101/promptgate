@@ -77,6 +77,8 @@ type options struct {
 	auditFile     string
 	upstream      *url.URL
 	routes        []proxy.Route
+	routePII      map[string]bool // by prefix, for routes that set it
+	routeInject   map[string]bool // likewise
 	mode          proxy.Mode
 	detectorModes map[string]proxy.Mode
 	uninspectable proxy.Uninspectable
@@ -113,6 +115,26 @@ func toolResultDetectors(opts options) []detect.Detector {
 		return nil
 	}
 	return detect.Injection()
+}
+
+// withDetectors returns the routes with a detector set for those that turn
+// personal data or prompt injection on or off for themselves.
+func withDetectors(opts options) []proxy.Route {
+	routes := slices.Clone(opts.routes)
+	for i := range routes {
+		rt := &routes[i]
+		own := opts
+		if pii, ok := opts.routePII[rt.Prefix]; ok {
+			own.pii = pii
+			rt.Detectors = detectors(own)
+		}
+		if injection, ok := opts.routeInject[rt.Prefix]; ok {
+			own.injection = injection
+			// Not nil, which would mean the gateway's own set.
+			rt.ToolResultDetectors = append([]detect.Detector{}, toolResultDetectors(own)...)
+		}
+	}
+	return routes
 }
 
 // readAllowList reads known-safe values from path, one per line. Surrounding
@@ -403,6 +425,15 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if opts.routes, err = parseRoutes(routes); err != nil {
 		return options{}, err
 	}
+	opts.routePII, opts.routeInject = make(map[string]bool), make(map[string]bool)
+	for _, rt := range routes {
+		if rt.PII != nil {
+			opts.routePII[rt.Path] = *rt.PII
+		}
+		if rt.Injection != nil {
+			opts.routeInject[rt.Path] = *rt.Injection
+		}
+	}
 
 	if opts.tlsCert, err = loadTLS(*tlsCertFile, *tlsKeyFile); err != nil {
 		return options{}, err
@@ -467,7 +498,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 func newHandler(opts options, logger *slog.Logger, gwMetrics *proxy.Metrics, auditLog *audit.Log) (http.Handler, error) {
 	return proxy.New(proxy.Config{
 		Upstream:      opts.upstream,
-		Routes:        opts.routes,
+		Routes:        withDetectors(opts),
 		Mode:          opts.mode,
 		DetectorModes: opts.detectorModes,
 		Uninspectable: opts.uninspectable,
@@ -624,7 +655,8 @@ func logAttrs(opts options) []any {
 		"upstream", opts.upstream.Redacted(), "routes", routes, "mode", string(opts.mode),
 		"detector_modes", opts.detectorModes, "route_modes", routeModes,
 		"route_detector_modes", routeDetectorModes, "uninspectable", string(opts.uninspectable),
-		"pii", opts.pii, "injection", opts.injection, "allow_list_values", len(opts.allow),
+		"pii", opts.pii, "route_pii", opts.routePII,
+		"injection", opts.injection, "route_injection", opts.routeInject, "allow_list_values", len(opts.allow),
 		"allowed_models", opts.models, "route_allowed_models", routeModels, "canaries", len(opts.canaries), "canary_mode", string(opts.canaryMode),
 		"metrics_addr", opts.metricsAddr, "audit_file", opts.auditFile, "client_keys", opts.clientKeys.Len(),
 		"rate_limited", opts.rateLimiter != nil, "daily_budget", opts.budget != nil, "upstream_key", opts.upstreamKey != "",

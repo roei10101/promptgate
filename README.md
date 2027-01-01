@@ -480,6 +480,7 @@ own, and `upstream` gets the rest:
 {
   "upstream": "https://api.openai.com",
   "upstream_key_file": "openai-key.txt",
+  "pii": true,
   "routes": [
     {
       "path": "/gemini",
@@ -492,7 +493,8 @@ own, and `upstream` gets the rest:
       "upstream": "http://localhost:11434",
       "allowed_models": ["llama3.1:8b"],
       "mode": "monitor",
-      "detector_modes": { "private_key": "block" }
+      "detector_modes": { "private_key": "block" },
+      "pii": false
     }
   ]
 }
@@ -517,8 +519,14 @@ Clients pick a provider with the base URL they configure in their SDK, here
   for the detectors it names. A detector that only the default
   `detector_modes` names keeps its mode on every route: a relaxed route does
   not relax it by accident.
-- **Everything else applies to all routes**: detectors, client keys, rate
-  limits and daily budgets.
+- **A route can have its own detectors.** `pii` and `injection` in a route
+  turn [personal data](#personal-data-opt-in) and
+  [prompt injection](#prompt-injection-in-tool-results-opt-in) on or off for it,
+  whatever the default is. Here personal data may go to the local model
+  without even a log line. Credentials are looked for on every route, and the
+  [allow-list](#allow-list) applies to all of them.
+- **Everything else applies to all routes**: client keys, rate limits and
+  daily budgets.
 
 ### Reloading
 
